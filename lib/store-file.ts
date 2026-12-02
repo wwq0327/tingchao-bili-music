@@ -1,7 +1,3 @@
-'use strict';
-
-// @ts-check
-
 // 用户数据落盘层。
 //
 // 解决的问题：原先数据存在 localStorage，而页面地址是 http://127.0.0.1:<随机端口>，
@@ -14,8 +10,8 @@
 //   logs/store.log    落盘异常记录
 // 凭证单独成文件，导出备份天然不含登录态。
 
-const fs = require('node:fs');
-const path = require('node:path');
+import fs from 'node:fs';
+import path from 'node:path';
 
 const SCHEMA_VERSION = 2;
 const FILE_MODE = 0o600;
@@ -23,14 +19,35 @@ const DIR_MODE = 0o700;
 const SAVE_DEBOUNCE_MS = 300;
 const LOG_MAX_BYTES = 256 * 1024;
 
-const defaultSettings = () => ({
+export interface StoragePaths {
+  library: string;
+  credentials: string;
+  log: string;
+}
+
+export interface StorageOptions {
+  dir: string;
+}
+
+export interface Storage {
+  dir: string;
+  paths: StoragePaths;
+  schemaVersion: number;
+  load(): StoreLoadResult;
+  scheduleSave(db: StoreDb): void;
+  flush(): boolean;
+}
+
+const defaultSettings = (): StoreSettings => ({
   quality: 'auto',
   volume: 0.8,
   loop: 'list',
   lastAlbum: 'default',
+  cookie: '',
+  loginUser: null,
 });
 
-const defaultLibrary = () => ({
+const defaultLibrary = (): StoreDb => ({
   version: SCHEMA_VERSION,
   albums: [{ id: 'default', name: '默认歌单', tracks: [], createdAt: Date.now() }],
   liked: [],
@@ -40,23 +57,17 @@ const defaultLibrary = () => ({
   stats: { totalPlayed: 0 },
 });
 
-const defaultCredentials = () => ({ cookie: '', loginUser: null });
+const defaultCredentials = (): StoreCredentials => ({ cookie: '', loginUser: null });
 
-/**
- * @param {unknown} value
- * @returns {value is Record<string, any>}
- */
-function isPlainObject(value) {
+type JsonObject = Record<string, any>;
+
+function isPlainObject(value: unknown): value is JsonObject {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * @param {string} file
- * @returns {any}
- */
-function readJsonFile(file) {
+function readJsonFile(file: string): JsonObject | null {
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
     return isPlainObject(data) ? data : null;
   } catch {
     // 不存在、损坏、无权限都走这里；调用方据此判断是否需要迁移
@@ -65,13 +76,9 @@ function readJsonFile(file) {
 }
 
 // 原子写：先写临时文件并 fsync，再 rename 覆盖。断电时要么是旧文件，要么是新文件。
-/**
- * @param {string} file
- * @param {unknown} data
- */
-function writeJsonAtomic(file, data) {
+function writeJsonAtomic(file: string, data: unknown): void {
   const tmp = `${file}.tmp`;
-  let fd = null;
+  let fd: number | null = null;
   try {
     fd = fs.openSync(tmp, 'w', FILE_MODE);
     fs.writeFileSync(fd, `${JSON.stringify(data, null, 2)}\n`);
@@ -91,44 +98,39 @@ function writeJsonAtomic(file, data) {
   } catch { /* 忽略 */ }
 }
 
-/** @param {{ dir: string }} options */
-function createStorage(options) {
+export function createStorage(options: StorageOptions): Storage {
   const { dir } = options;
   const libraryPath = path.join(dir, 'library.json');
   const credentialsPath = path.join(dir, 'credentials.json');
   const logPath = path.join(dir, 'logs', 'store.log');
 
-  let pendingDb = null;
-  let timer = null;
+  let pendingDb: StoreDb | null = null;
+  let timer: NodeJS.Timeout | null = null;
 
-  function ensureDir() {
+  function ensureDir(): void {
     fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
     fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: DIR_MODE });
   }
 
-  function logError(context, err) {
+  function logError(context: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
     try {
       ensureDir();
       try {
         const st = fs.statSync(logPath);
         if (st.size > LOG_MAX_BYTES) fs.truncateSync(logPath, 0);
       } catch { /* 首次写入 */ }
-      const line = `[${new Date().toISOString()}] ${context}: ${err && err.message ? err.message : err}\n`;
-      fs.appendFileSync(logPath, line, { mode: FILE_MODE });
+      fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${context}: ${message}\n`, { mode: FILE_MODE });
     } catch { /* 日志失败不能再抛 */ }
-    console.error(`[store] ${context}: ${err && err.message ? err.message : err}`);
+    console.error(`[store] ${context}: ${message}`);
   }
 
   // 内存对象里凭证和业务数据是在一起的（上层 API 保持不变），落盘时才拆开
-  /**
-   * @param {StoreDb} db
-   * @returns {{ library: StoreDb, credentials: StoreCredentials }}
-   */
-  function splitDb(db) {
-    const source = isPlainObject(db) ? db : {};
-    const library = { ...source };
-    const settings = isPlainObject(source.settings) ? { ...source.settings } : {};
-    const credentials = {
+  function splitDb(db: StoreDb): { library: StoreDb; credentials: StoreCredentials } {
+    const source: JsonObject = isPlainObject(db) ? db : {};
+    const library: JsonObject = { ...source };
+    const settings: JsonObject = isPlainObject(source.settings) ? { ...source.settings } : {};
+    const credentials: StoreCredentials = {
       cookie: typeof settings.cookie === 'string' ? settings.cookie : '',
       loginUser: isPlainObject(settings.loginUser) ? settings.loginUser : null,
     };
@@ -136,21 +138,21 @@ function createStorage(options) {
     delete settings.loginUser;
     library.settings = settings;
     library.version = SCHEMA_VERSION;
-    return { library, credentials };
+    return { library: library as unknown as StoreDb, credentials };
   }
 
-  /**
-   * @param {Partial<StoreDb> | null | undefined} library
-   * @param {Partial<StoreCredentials> | null | undefined} credentials
-   * @returns {StoreDb}
-   */
-  function mergeCredentials(library, credentials) {
-    const merged = { ...defaultLibrary(), ...library };
+  function mergeCredentials(
+    library: Partial<StoreDb> | null | undefined,
+    credentials: Partial<StoreCredentials> | null | undefined,
+  ): StoreDb {
+    const source: JsonObject = isPlainObject(library) ? library : {};
+    const creds: JsonObject = isPlainObject(credentials) ? credentials : {};
+    const merged: JsonObject = { ...defaultLibrary(), ...source };
     merged.settings = {
       ...defaultSettings(),
-      ...(isPlainObject(library.settings) ? library.settings : {}),
-      cookie: typeof credentials.cookie === 'string' ? credentials.cookie : '',
-      loginUser: isPlainObject(credentials.loginUser) ? credentials.loginUser : null,
+      ...(isPlainObject(source.settings) ? source.settings : {}),
+      cookie: typeof creds.cookie === 'string' ? creds.cookie : '',
+      loginUser: isPlainObject(creds.loginUser) ? creds.loginUser : null,
     };
     if (!Array.isArray(merged.albums) || !merged.albums.length) merged.albums = defaultLibrary().albums;
     if (!Array.isArray(merged.liked)) merged.liked = [];
@@ -158,37 +160,37 @@ function createStorage(options) {
     if (!Array.isArray(merged.savedPlaylists)) merged.savedPlaylists = [];
     if (!isPlainObject(merged.stats)) merged.stats = { totalPlayed: 0 };
     merged.version = SCHEMA_VERSION;
-    return merged;
+    return merged as unknown as StoreDb;
   }
 
-  /** @param {StoreDb} db */
-  function writeNow(db) {
+  function writeNow(db: StoreDb): void {
     const { library, credentials } = splitDb(db);
     ensureDir();
     writeJsonAtomic(libraryPath, library);
     writeJsonAtomic(credentialsPath, credentials);
   }
 
+  const paths: StoragePaths = { library: libraryPath, credentials: credentialsPath, log: logPath };
+
   return {
     dir,
-    paths: { library: libraryPath, credentials: credentialsPath, log: logPath },
+    paths,
     schemaVersion: SCHEMA_VERSION,
 
     // 同步读取，供 preload 的同步 IPC 调用。文件不存在时返回 fromFile=false，由渲染层做首次迁移。
-    /** @returns {StoreLoadResult} */
-    load() {
+    load(): StoreLoadResult {
       ensureDir();
       const libraryRaw = readJsonFile(libraryPath);
       if (!libraryRaw) {
-        return { db: null, fromFile: false, dir, paths: this.paths, schemaVersion: SCHEMA_VERSION };
+        return { db: null, fromFile: false, dir, paths, schemaVersion: SCHEMA_VERSION };
       }
       const credentialsRaw = readJsonFile(credentialsPath);
-      let credentials = credentialsRaw || defaultCredentials();
+      let credentials: Partial<StoreCredentials> = credentialsRaw || defaultCredentials();
       let needsRewrite = false;
 
       // 兼容早期把 cookie 塞在 library.json 里的形态：读出来，顺手搬到 credentials.json
       if (!credentialsRaw) {
-        const legacySettings = isPlainObject(libraryRaw.settings) ? libraryRaw.settings : {};
+        const legacySettings: JsonObject = isPlainObject(libraryRaw.settings) ? libraryRaw.settings : {};
         const legacyCookie = typeof legacySettings.cookie === 'string' ? legacySettings.cookie : '';
         const legacyUser = isPlainObject(legacySettings.loginUser) ? legacySettings.loginUser : null;
         if (legacyCookie || legacyUser) {
@@ -201,12 +203,11 @@ function createStorage(options) {
       if (needsRewrite) {
         try { writeNow(db); } catch (err) { logError('迁移凭证失败', err); }
       }
-      return { db, fromFile: true, dir, paths: this.paths, schemaVersion: SCHEMA_VERSION };
+      return { db, fromFile: true, dir, paths, schemaVersion: SCHEMA_VERSION };
     },
 
     // 渲染层每次保存都会调用，这里做防抖合并，避免拖动音量时每次 input 都写盘
-    /** @param {StoreDb} db */
-    scheduleSave(db) {
+    scheduleSave(db: StoreDb): void {
       pendingDb = db;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -220,8 +221,7 @@ function createStorage(options) {
       if (typeof timer.unref === 'function') timer.unref();
     },
 
-    /** @returns {boolean} */
-    flush() {
+    flush(): boolean {
       if (timer) { clearTimeout(timer); timer = null; }
       const snapshot = pendingDb;
       pendingDb = null;
@@ -237,4 +237,4 @@ function createStorage(options) {
   };
 }
 
-module.exports = { createStorage, SCHEMA_VERSION };
+export { SCHEMA_VERSION };

@@ -1,12 +1,12 @@
-'use strict';
+// Electron 主进程：窗口、托盘、IPC、内嵌服务生命周期。
 
-// @ts-check
-
-const path = require('node:path');
-const fs = require('node:fs');
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } = require('electron');
-const { createAppServer } = require('./lib/app-server');
-const { createStorage } = require('./lib/store-file');
+import path from 'node:path';
+import fs from 'node:fs';
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } from 'electron';
+import type { MenuItemConstructorOptions } from 'electron';
+import { createAppServer } from './lib/app-server';
+import { createStorage } from './lib/store-file';
+import { PUBLIC_DIR, LAUNCH_STATUS_FILE } from './lib/paths';
 
 // Linux 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
 // right-click 事件不派发、focus() 无法抢前台，导致托盘弹窗定位失效、右键无反应、
@@ -24,19 +24,20 @@ app.setName('tingchao-bili-music');
 try {
   app.setPath('userData', path.join(app.getPath('appData'), 'tingchao-bili-music'));
 } catch (err) {
-  console.error(`[store] 固定数据目录失败，沿用默认路径：${err.message}`);
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`[store] 固定数据目录失败，沿用默认路径：${message}`);
 }
 
 // 文件存储：library.json（业务数据）+ credentials.json（登录凭证），与页面地址解耦
 const storage = createStorage({ dir: app.getPath('userData') });
 
-let mainWindow = null;
-let tray = null;        // 托盘创建失败时保持 null，整体降级回 V4 行为
-let trayState = {};      // 主页面上报的最新播放状态缓存，只存内存
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;        // 托盘创建失败时保持 null，整体降级回 V4 行为
+let trayState: Partial<TrayState> = {}; // 主页面上报的最新播放状态缓存，只存内存
 let isQuitting = false;
 let serverPort = 0;
 let suppressClickUntil = 0;   // 右键后的一小段时间内忽略 click（宿主可能补发一次）
-let menuRefreshTimer = null;  // 播放状态变化时重建原生菜单的防抖
+let menuRefreshTimer: NodeJS.Timeout | null = null;  // 播放状态变化时重建原生菜单的防抖
 let lastMenuSignature = '';
 
 // 最终交互模型（V7，放弃自绘卡片控制台）：
@@ -46,26 +47,34 @@ let lastMenuSignature = '';
 // Linux 下三条让「左键也弹原生菜单」的路都实测不通：ItemIsMenu 恒 false（左键是 Activate）、
 // tray.popUpContextMenu() 是空操作、Menu.popup() 需要 BaseWindow 且落位不贴图标。
 
-function startEmbeddedServer() {
+function startEmbeddedServer(): Promise<number> {
   const server = createAppServer({
-    publicDir: path.join(__dirname, 'public'),
+    publicDir: PUBLIC_DIR,
     envCookie: process.env.BILI_COOKIE || '',
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') resolve(address.port);
+      else reject(new Error('内嵌服务未能取得端口'));
+    });
   });
 }
 
-function writeStatus(payload) {
+function writeStatus(payload: unknown): void {
   try {
-    fs.writeFileSync(path.join(__dirname, 'launch-status.json'), JSON.stringify(payload, null, 2));
+    fs.writeFileSync(LAUNCH_STATUS_FILE, JSON.stringify(payload, null, 2));
   } catch { /* 状态文件只是自检用，写失败不影响启动 */ }
 }
 
 // ---------- 主窗口 ----------
 
-function createMainWindow() {
+function createMainWindow(): void {
+  const icon = fs.existsSync(path.join(PUBLIC_DIR, 'icons', 'app-256.png'))
+    ? path.join(PUBLIC_DIR, 'icons', 'app-256.png')
+    : path.join(PUBLIC_DIR, 'icon.svg');
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -73,9 +82,7 @@ function createMainWindow() {
     minHeight: 660,
     title: '听潮 · B 站音乐',
     // nativeImage 对 SVG 支持有限，Linux 任务栏常显示空白；优先用导出的 PNG。
-    icon: fs.existsSync(path.join(__dirname, 'public', 'icons', 'app-256.png'))
-      ? path.join(__dirname, 'public', 'icons', 'app-256.png')
-      : path.join(__dirname, 'public', 'icon.svg'),
+    icon,
     backgroundColor: '#f5f7fa',
     webPreferences: {
       // 页面不需要 Node：窗口控制走 preload 暴露的 window.tingchao，其余全是同源 HTTP。
@@ -97,7 +104,7 @@ function createMainWindow() {
   mainWindow.center();
 
   mainWindow.webContents.on('did-finish-load', () => {
-    writeStatus({ ok: true, port: serverPort, title: mainWindow.getTitle(), time: new Date().toISOString() });
+    writeStatus({ ok: true, port: serverPort, title: mainWindow?.getTitle(), time: new Date().toISOString() });
     console.log(`窗口加载完成：http://127.0.0.1:${serverPort}/`);
   });
   mainWindow.webContents.on('did-fail-load', (event, code, desc) => {
@@ -115,7 +122,7 @@ function createMainWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-function showWindow() {
+function showWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
     return;
@@ -129,7 +136,7 @@ function showWindow() {
 // 主窗口位置兜底：双击托盘时窗口由窗口管理器放置，若它落在屏幕外、
 // 或整块被任务栏/其他显示器切走，用户会看到「窗口凭空出现在别处」。
 // 这里只做拉回与钳制，不强制每次居中 —— 用户手动摆好的位置要保留。
-function ensureWindowVisible() {
+function ensureWindowVisible(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const b = mainWindow.getBounds();
   const area = b.width * b.height;
@@ -152,14 +159,14 @@ function ensureWindowVisible() {
   });
 }
 
-function hideToTray() {
+function hideToTray(): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
 }
 
 // ---------- 托盘 ----------
 
-function buildTrayImage() {
-  const dir = path.join(__dirname, 'public', 'icons');
+function buildTrayImage(): Electron.NativeImage | null {
+  const dir = path.join(PUBLIC_DIR, 'icons');
   const img = nativeImage.createFromPath(path.join(dir, 'tray-22.png'));
   if (img.isEmpty()) return null;
   try {
@@ -176,7 +183,7 @@ function buildTrayImage() {
 // ---------- 托盘原生菜单 ----------
 
 // 菜单由主进程自己构建，命令直接转发到主页面，不需要渲染进程授权白名单。
-function menuRun(type, value) {
+function menuRun(type: string, value?: unknown): () => void {
   return () => {
     logTrayEvent('native-menu', { type, value: value === undefined ? null : value });
     // 会打开/切换到主界面的动作，先确保窗口可见，否则用户看不到效果
@@ -185,21 +192,22 @@ function menuRun(type, value) {
   };
 }
 
-function clampVolume(v) {
+function clampVolume(v: number): number {
   return Math.min(1, Math.max(0, v / 100));
 }
 
 // 卡片控制台的全部功能搬进原生菜单。文案随播放状态动态变化
 // （Linux 下 dbusmenu 支持重建 setContextMenu，WorkBuddy 的托盘菜单即实例）。
-function buildContextMenu() {
+function buildContextMenu(): Electron.Menu {
   const s = trayState || {};
   const playing = Boolean(s.playing);
   const muted = Boolean(s.muted);
   const vol = Math.round(Math.min(1, Math.max(0, Number(s.volume) || 0)) * 100);
-  const loopLabel = ({ list: '列表循环', single: '单曲循环', none: '不循环' })[s.loop] || '列表循环';
+  const loopLabels: Record<string, string> = { list: '列表循环', single: '单曲循环', none: '不循环' };
+  const loopLabel = loopLabels[String(s.loop)] || '列表循环';
   const title = [s.title, s.author].filter(Boolean).join(' - ').slice(0, 60);
 
-  return Menu.buildFromTemplate([
+  const template: MenuItemConstructorOptions[] = [
     { label: '显示主界面', click: () => { logTrayEvent('native-menu', { type: 'openMain' }); openMainFromTray(); } },
     { type: 'separator' },
     { label: playing ? '暂停' : '播放', click: menuRun('playPause') },
@@ -223,20 +231,21 @@ function buildContextMenu() {
     { label: '设置', click: menuRun('settings') },
     { type: 'separator' },
     { label: '退出听潮', click: () => { logTrayEvent('native-menu', { type: 'quit' }); quitFromTray(); } },
-  ]);
+  ];
+  return Menu.buildFromTemplate(template);
 }
 
 // 只有影响菜单文案的字段变化才重建；播放进度每秒上报不会触发。
-function menuSignature(s) {
+function menuSignature(s: Partial<TrayState>): string {
   return [s.playing, s.muted, s.loop, Math.round((Number(s.volume) || 0) * 100), s.title, s.author].join('|');
 }
 
-function refreshContextMenu(force) {
+function refreshContextMenu(force?: boolean): void {
   if (!tray) return;
   const sig = menuSignature(trayState || {});
   if (!force && sig === lastMenuSignature) return;
   lastMenuSignature = sig;
-  clearTimeout(menuRefreshTimer);
+  if (menuRefreshTimer) clearTimeout(menuRefreshTimer);
   const apply = () => {
     menuRefreshTimer = null;
     if (tray) tray.setContextMenu(buildContextMenu());
@@ -245,7 +254,7 @@ function refreshContextMenu(force) {
   else menuRefreshTimer = setTimeout(apply, 150);
 }
 
-function createTray() {
+function createTray(): boolean {
   const img = buildTrayImage();
   if (!img) return false;
   tray = new Tray(img);
@@ -283,7 +292,7 @@ function createTray() {
 }
 
 // 显示/前置完整主界面。主窗口已可见时也前置——XWayland 下窗口可能在后台没有焦点。
-function openMainFromTray() {
+function openMainFromTray(): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     logTrayEvent('open-main', { visible: mainWindow.isVisible(), action: 'focus' });
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -301,7 +310,7 @@ function openMainFromTray() {
 // show()/focus() 在 XWayland + GNOME 下可能被焦点窃取防护拒绝，窗口映射出来了
 // 却留在后台，用户只看到 alwaysOnTop 的迷你控制台。异步回读一次留痕，便于
 // 区分「判定没命中」和「窗口显示了但没前置」。
-function logOpenMainResult() {
+function logOpenMainResult(): void {
   setTimeout(() => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     logTrayEvent('open-main-after', {
@@ -316,7 +325,7 @@ function logOpenMainResult() {
 
 // Linux 各桌面环境派发的托盘事件差别很大（有的只有 click，有的连 right-click 都不发），
 // 出问题时要能凭日志判断是「事件没来」还是「来了但没用对」。
-function logTrayEvent(type, extra) {
+function logTrayEvent(type: string, extra?: unknown): void {
   try {
     const dir = path.join(storage.dir, 'logs');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -330,10 +339,10 @@ function logTrayEvent(type, extra) {
 
 // ---------- 状态与命令转发 ----------
 
-function sanitizeState(payload) {
-  const s = (payload && typeof payload === 'object') ? payload : {};
-  const str = (v, max = 120) => (typeof v === 'string' ? v.slice(0, max) : '');
-  const num = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
+function sanitizeState(payload: unknown): TrayState {
+  const s: Record<string, any> = (payload && typeof payload === 'object') ? payload as Record<string, any> : {};
+  const str = (v: unknown, max = 120): string => (typeof v === 'string' ? v.slice(0, max) : '');
+  const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
   return {
     title: str(s.title),
     author: str(s.author),
@@ -349,11 +358,11 @@ function sanitizeState(payload) {
   };
 }
 
-function forwardToPage(cmd) {
+function forwardToPage(cmd: TrayCommand): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tray:command', cmd);
 }
 
-function quitFromTray() {
+function quitFromTray(): void {
   if (isQuitting) return;
   isQuitting = true;
   // 先让主页面停播再退出；随后的窗口销毁本身也会终止音频，这里是尽力而为
@@ -377,7 +386,8 @@ if (!gotLock) {
     try {
       trayReady = createTray();
     } catch (err) {
-      console.error(`托盘初始化失败，已降级为关闭即退出：${err.message}`);
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`托盘初始化失败，已降级为关闭即退出：${message}`);
     }
     if (!trayReady) tray = null;
 
@@ -403,7 +413,8 @@ if (!gotLock) {
     try {
       event.returnValue = storage.load();
     } catch (err) {
-      console.error(`[store] 读取失败：${err.message}`);
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[store] 读取失败：${message}`);
       event.returnValue = null;
     }
   });
@@ -411,7 +422,7 @@ if (!gotLock) {
   ipcMain.on('store:save', (event, payload) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
-    storage.scheduleSave(payload);
+    storage.scheduleSave(payload as StoreDb);
   });
 
   ipcMain.on('store:path', (event) => {
@@ -430,7 +441,7 @@ if (!gotLock) {
     isQuitting = true;
     // 防抖窗口内的最后一次改动必须落盘
     storage.flush();
-    clearTimeout(menuRefreshTimer);
+    if (menuRefreshTimer) clearTimeout(menuRefreshTimer);
     if (tray) { tray.destroy(); tray = null; }
   });
 

@@ -1,6 +1,6 @@
 # 听潮 · B 站音乐播放器
 
-一个本地运行的桌面播放器：浏览 B 站音乐区内容，直接播放视频的独立音轨，管理喜欢、历史与歌单。Electron + 原生 JavaScript，无前端框架、无打包步骤。
+一个本地运行的桌面播放器：浏览 B 站音乐区内容，直接播放视频的独立音轨，管理喜欢、历史与歌单。Electron + 原生 JavaScript，主进程与服务层用 TypeScript 编写并编译到 `dist/`，前端不引入框架与打包器。
 
 ![发现页](docs/界面预览-发现.png)
 
@@ -13,12 +13,12 @@
 ```bash
 git clone https://github.com/wwq0327/tingchao-bili-music.git
 cd tingchao-bili-music
-npm install          # 安装 Electron 33.4.11；仓库不含二进制
-npm start            # Windows / macOS / Linux 通用
+npm install          # 安装 Electron 33.4.11 与 TypeScript；仓库不含二进制
+npm start            # Windows / macOS / Linux 通用（首次启动会自动编译）
 ./start.sh           # 仅 Linux：等价于 npm start，供桌面入口使用
 ```
 
-`npm start` 走 `scripts/start.js`：清除宿主注入的 `ELECTRON_RUN_AS_NODE` 与 HTTP 代理变量，避免页面空白；**仅 Linux** 追加 XWayland / `--no-sandbox` / GPU 兼容参数以保证托盘行为正常（原因见「托盘交互」），macOS/Windows 不加这些参数。`start.sh` 只是调用同一启动器的 Linux 薄封装。
+`npm start` 走 `scripts/start.js`：先检查 `dist/` 是否落后于 `.ts` 源码，需要时调用 `tsc` 增量编译；随后清除宿主注入的 `ELECTRON_RUN_AS_NODE` 与 HTTP 代理变量，避免页面空白；**仅 Linux** 追加 XWayland / `--no-sandbox` / GPU 兼容参数以保证托盘行为正常（原因见「托盘交互」），macOS/Windows 不加这些参数。`start.sh` 只是调用同一启动器的 Linux 薄封装。
 
 国内网络如直连 npm 较慢，可换镜像：
 
@@ -31,9 +31,12 @@ npm install --registry=https://registry.npmmirror.com
 ```bash
 npm run web        # 纯网页版，不带窗口外壳：http://127.0.0.1:3100
 npm run verify     # 5 个真实视频样本，打印实测码率与可用音质档位
-npm run typecheck  # TypeScript 类型检查（不产出文件，不改变运行方式）
+npm run build      # 强制重新编译 TypeScript 到 dist/
+npm run typecheck  # 类型检查：Node 侧 strict + 前端 strictNullChecks，不产出文件
 bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 ```
+
+`web` 与 `verify` 会先按需编译，再运行 `dist/` 下的产物。
 
 ### Linux 桌面入口（仅 Linux 需要）
 
@@ -95,16 +98,18 @@ bash scripts/install-desktop.sh
 
 | 路径 | 职责 |
 |---|---|
-| `electron-main.js` | 主进程：内嵌服务、窗口生命周期、托盘与原生菜单、存储 IPC、单实例锁 |
-| `preload.js` | 唯一的渲染进程桥，暴露最小化 `window.tingchao` API |
-| `server.js` | 纯网页版独立入口 |
-| `lib/app-server.js` | 路由、静态文件、搜索分页、音轨与图片代理 |
-| `lib/bili.js` | B 站接口：WBI 签名、设备指纹、风控重试、音质档位、结构化错误 |
-| `lib/categories.js` / `cache.js` / `login.js` / `store-file.js` | 分类关键词、进程内 TTL 缓存、扫码登录、文件存储 |
-| `public/` | 页面、样式、播放器逻辑、数据层、图标、vendored 二维码库 |
-| `scripts/` | 跨平台启动器 `start.js`、托盘图标生成、Linux 桌面入口安装 |
-| `types/` / `tsconfig.json` | TypeScript 类型声明与检查配置；阶段 1 只做 `npm run typecheck`，不产出文件 |
-| `verify.js` | 音轨可用性自检 |
+| `electron-main.ts` | 主进程：内嵌服务、窗口生命周期、托盘与原生菜单、存储 IPC、单实例锁 |
+| `preload.ts` | 唯一的渲染进程桥，暴露最小化 `window.tingchao` API |
+| `server.ts` | 纯网页版独立入口 |
+| `lib/app-server.ts` | 路由、静态文件、搜索分页、音轨与图片代理 |
+| `lib/bili.ts` | B 站接口：WBI 签名、设备指纹、风控重试、音质档位、结构化错误 |
+| `lib/paths.ts` | 项目根解析：源码态与 `dist/` 产物态都能定位 `public/`、`device.json` |
+| `lib/categories.ts` / `cache.ts` / `login.ts` / `store-file.ts` | 分类关键词、进程内 TTL 缓存、扫码登录、文件存储 |
+| `public/` | 页面、样式、播放器逻辑、数据层、图标、vendored 二维码库（保持原生 JS + JSDoc） |
+| `scripts/` | 启动器 `start.js`、增量构建 `build.js`、托盘图标生成、Linux 桌面入口安装 |
+| `types/` / `tsconfig.json` / `tsconfig.web.json` | 共享类型声明、Node 侧 strict 构建配置、前端严格空值检查配置 |
+| `dist/` | `tsc` 产物，被 git 忽略；由 `npm start` 自动生成 |
+| `verify.ts` | 音轨可用性自检 |
 | `docs/` | 架构文档、各期开发方案、审计报告、变更记录、界面预览 |
 
 完整架构、路由表、IPC 通道、存储与排障说明见 **[`docs/开发文档-架构与运行.md`](docs/开发文档-架构与运行.md)**（当前事实源）。`docs/` 里 V5/V6 方案文档记录的是历史决策，其中「自绘卡片控制台 / 弹窗定位」部分已在 V7 删除，不要照着实现。
@@ -112,6 +117,7 @@ bash scripts/install-desktop.sh
 ## 边界与已知限制
 
 - 仓库**不含 Electron 二进制**（`node_modules/` 被忽略），clone 后必须 `npm install`；离线环境需自行放置 `node_modules/electron/dist/electron`。
+- 仓库也不含编译产物 `dist/`，`npm start` 会自动构建；只有 `tsc` 可用时才需要联网装依赖，构建本身离线可完成。
 - 依赖 B 站非公开接口，平台改版后需更新签名与参数。
 - 无独立音轨的稿件、已删除或充电专属内容会自动跳过；超长拼盘无法拆成单曲；章节依赖 UP 主设置分段，不保证存在。
 - 音轨地址有时效，播放前现取，加载失败自动重取一次；不缓存音轨文件。

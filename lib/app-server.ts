@@ -1,17 +1,16 @@
-'use strict';
+// 内嵌 HTTP 服务：静态页面 + B 站代理 + 音轨/图片转发。
+// 只监听 127.0.0.1，页面与上游之间隔一层，渲染进程不直接持有 Node 能力。
 
-// @ts-check
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import * as bili from './bili';
+import * as cache from './cache';
+import * as categories from './categories';
+import * as login from './login';
 
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const bili = require('./bili');
-const cache = require('./cache');
-const categories = require('./categories');
-const login = require('./login');
-
-const MIME = {
+const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -28,8 +27,12 @@ const AUDIO_HOSTS = [
 ];
 const IMAGE_HOSTS = ['hdslb.com', 'bilibili.com', 'biliimg.com'];
 
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
+export async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
   let cursor = 0;
   const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
     for (;;) {
@@ -47,9 +50,16 @@ async function mapLimit(items, limit, fn) {
 // 改为 /api/track 发一个不透明 id，代理端按 id 查回真实地址和 Cookie。
 const AUDIO_TTL = 6 * 60 * 60 * 1000;
 const AUDIO_MAX = 300;
-const audioRegistry = new Map();
 
-function registerAudio(entry) {
+interface AudioEntry {
+  urls: string[];
+  cookie: string;
+  ts: number;
+}
+
+const audioRegistry = new Map<string, AudioEntry>();
+
+function registerAudio(entry: { urls: string[]; cookie: string }): string {
   const id = crypto.randomBytes(12).toString('hex');
   audioRegistry.set(id, { ...entry, ts: Date.now() });
   if (audioRegistry.size > AUDIO_MAX) {
@@ -59,7 +69,8 @@ function registerAudio(entry) {
   return `/audio?id=${id}`;
 }
 
-function lookupAudio(id) {
+function lookupAudio(id: string | null): AudioEntry | null {
+  if (!id) return null;
   const entry = audioRegistry.get(id);
   if (!entry) return null;
   if (Date.now() - entry.ts > AUDIO_TTL) { audioRegistry.delete(id); return null; }
@@ -68,7 +79,7 @@ function lookupAudio(id) {
 
 // 退出登录后把已登记音轨上的凭证抹掉：当前曲目继续播，
 // 但后续的 Range 请求不会再带着旧 SESSDATA 打上游。
-function clearAudioCookie(cookie) {
+function clearAudioCookie(cookie: string): number {
   if (!cookie) return 0;
   let cleared = 0;
   for (const entry of audioRegistry.values()) {
@@ -77,7 +88,13 @@ function clearAudioCookie(cookie) {
   return cleared;
 }
 
-function errorPayload(err) {
+interface ErrorPayload {
+  error: string;
+  code: string;
+  kind: bili.ErrorKind;
+}
+
+function errorPayload(err: any): ErrorPayload {
   if (err instanceof bili.BiliError) return { error: err.message, code: err.code, kind: err.kind };
   const msg = String(err?.message || err || '服务器内部错误');
   if (err?.name === 'AbortError' || /fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network/i.test(msg)) {
@@ -93,13 +110,43 @@ const CID_RE = /^\d{1,20}$/;
 const BAD_BVID = { error: 'bvid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
 const BAD_CID = { error: 'cid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
 
-const STATUS_FOR = { RATE_LIMITED: 429, NETWORK: 502, UPSTREAM: 502, VIDEO_GONE: 404, VIDEO_PAYWALL: 403, VIDEO_UNAVAILABLE: 404, NO_AUDIO_TRACK: 404, NO_SEASON: 404 };
-function statusFor(code, fallback = 500) { return STATUS_FOR[code] || fallback; }
+const STATUS_FOR: Record<string, number> = {
+  RATE_LIMITED: 429,
+  NETWORK: 502,
+  UPSTREAM: 502,
+  VIDEO_GONE: 404,
+  VIDEO_PAYWALL: 403,
+  VIDEO_UNAVAILABLE: 404,
+  NO_AUDIO_TRACK: 404,
+  NO_SEASON: 404,
+};
 
-function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
+function statusFor(code: string, fallback = 500): number {
+  return STATUS_FOR[code] || fallback;
+}
+
+export interface AppServerOptions {
+  publicDir: string;
+  envCookie?: string;
+  vendorDir?: string | null;
+}
+
+interface PlaylistCandidate {
+  kind: 'season' | 'compilation';
+  bvid: string;
+  title: string;
+  cover: string;
+  author: string;
+  epCount: number;
+  duration?: number;
+  intro: string;
+}
+
+export function createAppServer(options: AppServerOptions): http.Server {
+  const { publicDir, envCookie = '' } = options;
   const rootDir = path.resolve(publicDir);
 
-  function json(res, status, data) {
+  function json(res: http.ServerResponse, status: number, data: unknown): void {
     const body = JSON.stringify(data);
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
@@ -109,7 +156,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     res.end(body);
   }
 
-  function serveStatic(res, pathname) {
+  function serveStatic(res: http.ServerResponse, pathname: string): void {
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const file = path.resolve(rootDir, rel);
     // 用相对路径判断越界，而不是字符串前缀（public-evil 这类同前缀目录会被误放行）。
@@ -129,10 +176,14 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
   // 上游 body 转发。客户端断开（切歌、拖动进度）时立刻取消上游，
   // 否则 reader 和等待 drain 的 Promise 会一直挂着，直到进程回收。
-  async function pipeBody(req, res, body) {
+  async function pipeBody(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<void> {
     const reader = body.getReader();
     let aborted = false;
-    let release = null;
+    let release: (() => void) | null = null;
     const onClose = () => {
       if (res.writableEnded) return;
       aborted = true;
@@ -145,8 +196,8 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
         if (aborted) break;
         const { done, value } = await reader.read();
         if (done || aborted) break;
-        if (!res.write(value)) {
-          await new Promise((resolve) => {
+        if (value && !res.write(value)) {
+          await new Promise<void>((resolve) => {
             release = resolve;
             res.once('drain', resolve);
           });
@@ -167,19 +218,21 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
   }
 
   // Cookie 只从请求头读，不出现在 URL、日志或浏览器历史里。
-  function cookieOf(req) {
-    return (req.headers['x-bili-cookie'] || envCookie || '').trim();
+  function cookieOf(req: http.IncomingMessage): string {
+    const header = req.headers['x-bili-cookie'];
+    const value = Array.isArray(header) ? header[0] : header;
+    return (value || envCookie || '').trim();
   }
 
-  function hostAllowed(hostname, list) {
+  function hostAllowed(hostname: string, list: string[]): boolean {
     const host = hostname.toLowerCase();
     return list.some((s) => host === s || host.endsWith(`.${s}`));
   }
 
   // 探一个候选视频：真合集 → 歌单；没合集但够长 → 拼盘；都不是 → null。
   // 两种情况都只用一次 view 请求，拼盘路径不额外打接口。
-  async function probePlaylistCandidate(item, cookie) {
-    let info;
+  async function probePlaylistCandidate(item: bili.SearchItem, cookie: string): Promise<PlaylistCandidate | null> {
+    let info: bili.VideoInfo;
     try {
       info = await bili.getVideoInfo(item.bvid, cookie);
     } catch {
@@ -212,10 +265,13 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     return null;
   }
 
-  function splitProbeResults(probed) {
-    const seen = new Set();
-    const seasons = [];
-    const compilations = [];
+  function splitProbeResults(probed: Array<PlaylistCandidate | null>): {
+    items: PlaylistCandidate[];
+    compilations: PlaylistCandidate[];
+  } {
+    const seen = new Set<string>();
+    const seasons: PlaylistCandidate[] = [];
+    const compilations: PlaylistCandidate[] = [];
     for (const p of probed) {
       if (!p || seen.has(p.title)) continue;
       seen.add(p.title);
@@ -226,7 +282,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
   // ---------- 内容发现 ----------
 
-  async function apiFeed(req, res, u) {
+  async function apiFeed(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const categoryId = u.searchParams.get('category') || 'huayu';
     const page = Math.max(1, Math.min(Number(u.searchParams.get('page') || 1), 50));
     const pageSize = Math.max(6, Math.min(Number(u.searchParams.get('pageSize') || 24), 40));
@@ -244,12 +300,12 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
     // 正常结果缓存 10 分钟。降级结果单独放一个 key、只留 30 秒：
     // 风控一恢复，下一次刷新就能拿回搜索源，不会被 10 分钟缓存锁死。
-    const cached = cache.get(key);
+    const cached = cache.get<any>(key);
     if (cached) return json(res, 200, cached);
-    const degraded = cache.get(degradedKey);
+    const degraded = cache.get<any>(degradedKey);
     if (degraded) return json(res, 200, degraded);
 
-    let payload;
+    let payload: any;
     try {
       // 主路径：搜索按关键词翻页，内容近乎无限。
       const result = await bili.searchVideos({
@@ -275,7 +331,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
           hasMore: items.length > 0 && page < 3,
           total: 0,
           source: 'region',
-          degradedReason: err.message,
+          degradedReason: err instanceof Error ? err.message : String(err),
         };
       }
     }
@@ -287,7 +343,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
   // 推荐歌单：搜索「合集」类关键词，逐个探合集字段。
   // 搜索结果里的 episode_count_text 不可靠（实测 0/20），只能探 view 接口。
-  async function apiPlaylists(req, res, u) {
+  async function apiPlaylists(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const categoryId = u.searchParams.get('category') || 'huayu';
     const limit = Math.max(2, Math.min(Number(u.searchParams.get('limit') || 8), 12));
     const cookie = cookieOf(req);
@@ -305,20 +361,21 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
       const looksLikeAlbum = candidates.filter((c) => /合集|歌单|精选|专辑|连播|全\s*\d+\s*首|小时/.test(c.title));
       const pool = (looksLikeAlbum.length >= 4 ? looksLikeAlbum : candidates).slice(0, 12);
       const probed = await mapLimit(pool, 4, (item) => probePlaylistCandidate(item, cookie));
-      const { items, compilations } = splitProbeResults(probed);
+      const { items: seasons, compilations } = splitProbeResults(probed);
       // 推荐位以真合集为主，拼盘最多补 2 个，排在合集之后，不混排。
-      return { items: items.slice(0, limit), compilations: compilations.slice(0, 2) };
+      return { items: seasons.slice(0, limit), compilations: compilations.slice(0, 2) };
     });
     return json(res, 200, items);
   }
 
-  async function apiSearch(req, res, u) {
+  async function apiSearch(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const keyword = (u.searchParams.get('keyword') || '').trim();
     if (!keyword) return json(res, 400, { error: '缺少搜索关键词' });
     const page = Math.max(1, Math.min(Number(u.searchParams.get('page') || 1), 50));
     const type = u.searchParams.get('type') === 'playlist' ? 'playlist' : 'video';
     const ORDER_VALUES = ['totalrank', 'pubdate', 'click', 'stow', 'dm'];
-    const order = ORDER_VALUES.includes(u.searchParams.get('order')) ? u.searchParams.get('order') : 'totalrank';
+    const orderParam = u.searchParams.get('order') || '';
+    const order = ORDER_VALUES.includes(orderParam) ? orderParam : 'totalrank';
     const cookie = cookieOf(req);
 
     if (type === 'playlist') {
@@ -345,7 +402,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     });
   }
 
-  async function apiSeason(req, res, u) {
+  async function apiSeason(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const bvid = u.searchParams.get('bvid');
     if (!bvid) return json(res, 400, { error: '缺少 bvid 参数' });
     if (!BVID_RE.test(bvid)) return json(res, 400, BAD_BVID);
@@ -356,16 +413,16 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
   // ---------- 播放 ----------
 
-  async function apiTrack(req, res, u) {
+  async function apiTrack(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const bvid = u.searchParams.get('bvid');
     if (!bvid) return json(res, 400, { error: '缺少 bvid 参数' });
     if (!BVID_RE.test(bvid)) return json(res, 400, BAD_BVID);
     const cookie = cookieOf(req);
     const quality = u.searchParams.get('quality') || 'auto';
 
-    let cid = u.searchParams.get('cid');
+    let cid: string | null = u.searchParams.get('cid');
     if (cid && !CID_RE.test(cid)) return json(res, 400, BAD_CID);
-    let info = null;
+    let info: bili.VideoInfo | null = null;
     try {
       info = await bili.getVideoInfo(bvid, cookie);
     } catch (err) {
@@ -410,7 +467,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     });
   }
 
-  async function apiChapters(req, res, u) {
+  async function apiChapters(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const bvid = u.searchParams.get('bvid');
     const cid = u.searchParams.get('cid');
     if (!bvid || !cid) return json(res, 400, { error: '缺少 bvid 或 cid' });
@@ -420,15 +477,21 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     return json(res, 200, { chapters });
   }
 
-  async function proxyAudio(req, res, u, isHead) {
+  async function proxyAudio(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    u: URL,
+    isHead: boolean,
+  ): Promise<void> {
     const entry = lookupAudio(u.searchParams.get('id'));
     if (!entry) return json(res, 404, { error: '音轨地址已失效，请重新播放', code: 'AUDIO_EXPIRED', kind: 'skip' });
-    const headers = { 'User-Agent': bili.UA, 'Referer': bili.REFERER };
-    if (req.headers.range) headers.Range = req.headers.range;
+    const headers: Record<string, string> = { 'User-Agent': bili.UA, 'Referer': bili.REFERER };
+    const range = req.headers.range;
+    if (range) headers.Range = range;
     if (entry.cookie) headers.Cookie = entry.cookie;
 
     // 主地址失败时依次换备用 CDN。
-    let upstream = null;
+    let upstream: Response | null = null;
     let lastStatus = 0;
     for (const target of entry.urls) {
       const parsed = new URL(target);
@@ -451,7 +514,7 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
     if (!upstream) {
       return json(res, 502, { error: lastStatus ? `音轨服务器返回 ${lastStatus}` : '音轨服务器连接失败', code: 'UPSTREAM', kind: 'retry' });
     }
-    const outHeaders = {
+    const outHeaders: Record<string, string | number> = {
       'Content-Type': upstream.headers.get('content-type') || 'audio/mp4',
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-store',
@@ -461,14 +524,14 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
       if (value) outHeaders[key] = value;
     }
     res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
-    if (isHead || !upstream.body) return res.end();
+    if (isHead || !upstream.body) { res.end(); return; }
     return await pipeBody(req, res, upstream.body);
   }
 
-  async function proxyImage(req, res, u) {
+  async function proxyImage(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const imageUrl = u.searchParams.get('u');
     if (!imageUrl) return json(res, 400, { error: '缺少图片地址' });
-    let parsed;
+    let parsed: URL;
     try { parsed = new URL(imageUrl); } catch { return json(res, 400, { error: '图片地址格式错误' }); }
     if (!hostAllowed(parsed.hostname, IMAGE_HOSTS)) {
       return json(res, 403, { error: `图片域名不在白名单内：${parsed.hostname}` });
@@ -481,28 +544,30 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
       'Content-Type': upstream.headers.get('content-type') || 'image/jpeg',
       'Cache-Control': 'public, max-age=86400',
     });
-    if (!upstream.body) return res.end();
+    if (!upstream.body) { res.end(); return; }
     return await pipeBody(req, res, upstream.body);
   }
 
   // ---------- 登录 ----------
 
   // 登录类接口一律不读已存的 Cookie：扫码过程必须是干净会话，status 则显式指定。
-  async function apiLoginStatus(req, res) {
-    const cookie = login.normalizeCookie(req.headers['x-bili-cookie'] || '');
+  async function apiLoginStatus(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const header = req.headers['x-bili-cookie'];
+    const raw = Array.isArray(header) ? header[0] : header;
+    const cookie = login.normalizeCookie(raw || '');
     if (!cookie) return json(res, 200, { isLogin: false });
     const user = await login.getUserInfo(cookie);
     return json(res, 200, user ? { isLogin: true, user } : { isLogin: false });
   }
 
-  async function apiLoginPoll(req, res, u) {
+  async function apiLoginPoll(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const key = (u.searchParams.get('qrcodeKey') || '').trim();
     if (!/^[0-9a-f]{32}$/i.test(key)) return json(res, 400, { error: '缺少或非法的 qrcodeKey', code: 'BAD_REQUEST', kind: 'skip' });
     return json(res, 200, await login.pollQr(key));
   }
 
   const server = http.createServer(async (req, res) => {
-    const u = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+    const u = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     try {
       switch (u.pathname) {
         case '/api/categories':
@@ -559,5 +624,3 @@ function createAppServer({ publicDir, envCookie = '', vendorDir = null } = {}) {
 
   return server;
 }
-
-module.exports = { createAppServer, mapLimit };

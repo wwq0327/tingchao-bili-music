@@ -1,12 +1,25 @@
-'use strict';
-
-// @ts-check
-
 // 分类体系：两层、14 个入口。
 // 不走 B 站分区接口（那批已失效/被风控），改用搜索关键词，
 // 每个分类既能翻页取单曲，也能取到「合集」形式的歌单。
 
-const CATEGORIES = [
+export type CategoryGroup = 'genre' | 'scene';
+
+export interface Category {
+  id: string;
+  name: string;
+  group: CategoryGroup;
+  keyword: string;
+  hint: string;
+}
+
+export interface CategorySummary {
+  id: string;
+  name: string;
+  group: CategoryGroup;
+  hint: string;
+}
+
+export const CATEGORIES: Category[] = [
   { id: 'huayu', name: '华语流行', group: 'genre', keyword: '华语流行 歌曲', hint: '国语粤语热歌' },
   { id: 'western', name: '欧美热歌', group: 'genre', keyword: '欧美 流行歌曲', hint: 'Billboard 热门' },
   { id: 'jpop', name: '日韩音乐', group: 'genre', keyword: '日韩 音乐 歌曲', hint: 'J-Pop K-Pop' },
@@ -25,12 +38,10 @@ const CATEGORIES = [
 
 const BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
-function getCategory(id) {
+export function getCategory(id: string): Category | null {
   return BY_ID.get(id) || null;
 }
 
-function listCategories() {
+export function listCategories(): CategorySummary[] {
   return CATEGORIES.map(({ id, name, group, hint }) => ({ id, name, group, hint }));
 }
-
-module.exports = { CATEGORIES, getCategory, listCategories };

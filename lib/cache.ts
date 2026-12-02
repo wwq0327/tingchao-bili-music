@@ -1,24 +1,25 @@
-'use strict';
-
-// @ts-check
-
 // 进程内 TTL 缓存。目的不是省内存，是省请求：
 // B 站接口翻页太快会触发风控，缓存能显著降低命中概率。
 
-const store = new Map();
+interface CacheEntry {
+  value: unknown;
+  expire: number;
+}
+
+const store = new Map<string, CacheEntry>();
 const MAX_ENTRIES = 600;
 
-function get(key) {
+export function get<T = unknown>(key: string): T | null {
   const entry = store.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expire) {
     store.delete(key);
     return null;
   }
-  return entry.value;
+  return entry.value as T;
 }
 
-function set(key, value, ttlMs) {
+export function set(key: string, value: unknown, ttlMs: number): void {
   if (store.size >= MAX_ENTRIES) {
     const now = Date.now();
     for (const [k, v] of store) {
@@ -32,8 +33,8 @@ function set(key, value, ttlMs) {
   store.set(key, { value, expire: Date.now() + ttlMs });
 }
 
-async function wrap(key, ttlMs, producer) {
-  const hit = get(key);
+export async function wrap<T>(key: string, ttlMs: number, producer: () => Promise<T>): Promise<T> {
+  const hit = get<T>(key);
   if (hit !== null) return hit;
   const value = await producer();
   set(key, value, ttlMs);
@@ -41,17 +42,15 @@ async function wrap(key, ttlMs, producer) {
 }
 
 // 主动丢弃某条缓存。刷新按钮需要「绕过缓存」时用它。
-function drop(key) {
+export function drop(key: string): void {
   store.delete(key);
 }
 
 // 清空全部缓存。登录身份切换后调用，避免读到旧身份的数据。
-function clear() {
+export function clear(): void {
   store.clear();
 }
 
-function stats() {
+export function stats(): { entries: number } {
   return { entries: store.size };
 }
-
-module.exports = { get, set, wrap, drop, clear, stats };

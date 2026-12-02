@@ -1,11 +1,8 @@
-'use strict';
-
-// @ts-check
-
 // B 站扫码登录。流程与官网一致：
 //   generate 拿二维码 → 轮询 poll → 手机确认后响应里带 SESSDATA → 用 nav 校验一次。
 // 全程不带旧 Cookie，登录凭证只在本机内存里走一遍，由前端决定是否保存。
-const bili = require('./bili');
+
+import * as bili from './bili';
 
 const PASSPORT = 'https://passport.bilibili.com';
 const API = 'https://api.bilibili.com';
@@ -18,15 +15,36 @@ const POLL = {
   EXPIRED: 86038, // 二维码已过期
 };
 
-async function headers(extraCookie = '') {
+export interface LoginUser {
+  mid: number;
+  uname: string;
+  face: string;
+  vip: boolean;
+  vipType: number;
+}
+
+export interface QrCode {
+  qrcodeKey: string;
+  url: string;
+  expiresIn: number;
+}
+
+export type PollResult =
+  | { status: 'waiting' }
+  | { status: 'scanned' }
+  | { status: 'expired' }
+  | { status: 'success'; cookie: string; user: LoginUser };
+
+async function headers(extraCookie = ''): Promise<Record<string, string>> {
   const device = await bili.getDeviceCookie();
   const cookie = [device, extraCookie].filter(Boolean).join('; ');
   return cookie ? { Cookie: cookie } : {};
 }
 
 // 把 Set-Cookie 收进 jar，只要 name=value，不关心 domain / path（本进程只在一个域名下用）。
-function absorb(jar, res) {
-  const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+function absorb(jar: Map<string, string>, res: Response): void {
+  const headersAny = res.headers as unknown as { getSetCookie?: () => string[] };
+  const list = typeof headersAny.getSetCookie === 'function' ? headersAny.getSetCookie() : [];
   for (const line of list) {
     const pair = String(line).split(';')[0];
     const i = pair.indexOf('=');
@@ -34,16 +52,16 @@ function absorb(jar, res) {
   }
 }
 
-function cookieHeader(jar) {
+function cookieHeader(jar: Map<string, string>): string {
   return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
-async function readJson(res) {
+async function readJson(res: Response): Promise<any> {
   const text = await res.text();
   try { return JSON.parse(text); } catch { return { code: -1, message: `HTTP ${res.status}: ${text.slice(0, 120)}` }; }
 }
 
-async function createQr() {
+export async function createQr(): Promise<QrCode> {
   const res = await bili.httpFetch(`${PASSPORT}/x/passport-login/web/qrcode/generate`, { headers: await headers() });
   const json = await readJson(res);
   if (json.code !== 0 || !json.data?.qrcode_key) {
@@ -52,9 +70,9 @@ async function createQr() {
   return { qrcodeKey: json.data.qrcode_key, url: json.data.url, expiresIn: QR_TTL_SEC };
 }
 
-async function pollQr(qrcodeKey) {
+export async function pollQr(qrcodeKey: string): Promise<PollResult> {
   const query = new URLSearchParams({ qrcode_key: qrcodeKey, source: 'main-fe-header' });
-  const jar = new Map();
+  const jar = new Map<string, string>();
   const res = await bili.httpFetch(`${PASSPORT}/x/passport-login/web/qrcode/poll?${query}`, { headers: await headers() });
   absorb(jar, res);
   const json = await readJson(res);
@@ -82,7 +100,7 @@ async function pollQr(qrcodeKey) {
   if (!sessdata) {
     try {
       const info = await readJson(await bili.httpFetch(`${PASSPORT}/x/passport-login/web/cookie/info`, { headers: hdr }));
-      sessdata = (info.data?.cookies || []).find((c) => c.name === 'SESSDATA')?.value || '';
+      sessdata = (info.data?.cookies || []).find((c: { name: string }) => c.name === 'SESSDATA')?.value || '';
     } catch { /* 没拿到就报错 */ }
   }
   if (!sessdata) {
@@ -98,8 +116,8 @@ async function pollQr(qrcodeKey) {
 }
 
 // 用 nav 接口校验 Cookie 是否仍有效；有效则带出昵称、头像、会员状态。
-async function getUserInfo(cookie) {
-  let json;
+export async function getUserInfo(cookie: string): Promise<LoginUser | null> {
+  let json: any;
   try {
     json = await bili.httpGetJson(`${API}/x/web-interface/nav`, { cookie });
   } catch {
@@ -117,7 +135,7 @@ async function getUserInfo(cookie) {
 }
 
 // 把用户手填的内容整理成「SESSDATA=值」。认不出来返回 null，由前端提示。
-function normalizeCookie(input) {
+export function normalizeCookie(input: string): string | null {
   const s = String(input || '').trim();
   if (!s) return '';
   const m = s.match(/SESSDATA=([^;\s]+)/);
@@ -126,4 +144,4 @@ function normalizeCookie(input) {
   return null;
 }
 
-module.exports = { createQr, pollQr, getUserInfo, normalizeCookie, QR_TTL_SEC };
+export { QR_TTL_SEC };

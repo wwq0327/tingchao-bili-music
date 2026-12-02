@@ -1,13 +1,9 @@
-'use strict';
-
-// @ts-check
-
-// 渲染进程不开 nodeIntegration，只通过这里暴露两个窗口动作。
+// 渲染进程不开 nodeIntegration，只通过这里暴露窗口动作与数据读写。
 // 页面侧用 window.tingchao 是否存在来判断自己运行在 Electron 里。
-const { contextBridge, ipcRenderer } = require('electron');
 
-/** @type {TingchaoApi} */
-const api = {
+import { contextBridge, ipcRenderer } from 'electron';
+
+const api: TingchaoApi = {
   isElectron: true,
   minimize: () => ipcRenderer.send('window-minimize'),
   close: () => ipcRenderer.send('window-close'),

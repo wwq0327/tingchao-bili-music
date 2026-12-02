@@ -1,11 +1,10 @@
-'use strict';
+// B 站接口封装：WBI 签名、设备指纹、风控重试、音质档位、结构化错误。
 
-// @ts-check
-
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const cache = require('./cache');
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as cache from './cache';
+import { DEVICE_FILE } from './paths';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const REFERER = 'https://www.bilibili.com/';
@@ -18,9 +17,16 @@ const MIXIN_KEY_ENC_TAB = [
   20, 34, 44, 52,
 ];
 
+export interface QualityTier {
+  id: number;
+  label: string;
+  rank: number;
+  note: string;
+}
+
 // 音质档位。id 是 B 站的音频流编号，rank 只决定「最高可用」的顺序。
 // 标称码率不可信：实测 30232（标称 132k）只有 63k，低于 30216 的 66k，所以它不作主动候选。
-const QUALITY_TIERS = [
+const QUALITY_TIERS: QualityTier[] = [
   { id: 30216, label: '64k', rank: 1, note: '流畅' },
   { id: 30232, label: '132k', rank: 2, note: '标准' },
   { id: 30280, label: '192k', rank: 3, note: '较高' },
@@ -39,22 +45,41 @@ const FNVAL_HIRES = FNVAL | 4096;
 const COMPILATION_MIN_SEC = 1800;
 const COMPILATION_TITLE = /连播|精选|合集|歌单|合辑|串烧|小时|合集合|纯享|歌单|mix|playlist|hours?/i;
 
-let navCache = null;
+export type ErrorKind = 'skip' | 'retry';
+
+export type QualityMode = 'auto' | 'standard' | 'low' | string;
+
+export interface BiliErrorOptions {
+  code?: string;
+  kind?: ErrorKind;
+}
 
 // 结构化错误。kind 决定前端怎么处理：
 //   skip  —— 这条内容确定不能播（已删、充电专属、无音轨），自动下一首
 //   retry —— 临时性问题（风控、网络、CDN），原地提示，等会再试
-class BiliError extends Error {
-  constructor(message, { code = 'UPSTREAM', kind = 'retry' } = {}) {
+export class BiliError extends Error {
+  code: string;
+  kind: ErrorKind;
+
+  constructor(message: string, options: BiliErrorOptions = {}) {
     super(message);
     this.name = 'BiliError';
-    this.code = code;
-    this.kind = kind;
+    this.code = options.code || 'UPSTREAM';
+    this.kind = options.kind || 'retry';
   }
 }
 
+interface Classified {
+  code: string;
+  kind: ErrorKind;
+}
+
 // 把 B 站业务码翻译成 (code, kind)。只认确定性信号，拿不准的一律 retry。
-function classifyCode(code, { paywall = 'VIDEO_PAYWALL', unavailable = 'VIDEO_UNAVAILABLE' } = {}) {
+function classifyCode(
+  code: number | string,
+  options: { paywall?: string; unavailable?: string } = {},
+): Classified {
+  const { paywall = 'VIDEO_PAYWALL', unavailable = 'VIDEO_UNAVAILABLE' } = options;
   const c = Number(code);
   if (c === -412 || c === -352) return { code: 'RATE_LIMITED', kind: 'retry' };
   if (c === -404 || c === 62002 || c === 62012) return { code: 'VIDEO_GONE', kind: 'skip' };
@@ -63,7 +88,11 @@ function classifyCode(code, { paywall = 'VIDEO_PAYWALL', unavailable = 'VIDEO_UN
   return { code: 'UPSTREAM', kind: 'retry' };
 }
 
-function isCompilation(info, { requireTitle = false } = {}) {
+function isCompilation(
+  info: VideoInfo | null | undefined,
+  options: { requireTitle?: boolean } = {},
+): boolean {
+  const { requireTitle = false } = options;
   if (!info || !(info.duration >= COMPILATION_MIN_SEC)) return false;
   if (requireTitle && !COMPILATION_TITLE.test(String(info.title || ''))) return false;
   return true;
@@ -72,11 +101,10 @@ function isCompilation(info, { requireTitle = false } = {}) {
 // B 站的 gaia 风控认设备指纹。没有 buvid3 时，匿名搜索前几次能过，
 // 之后稳定返回 v_voucher（code 仍是 0，data 里只有挑战票据）。
 // 因此首次运行取一次 buvid 并落盘，之后所有请求都带上。
-const DEVICE_FILE = path.join(__dirname, '..', 'device.json');
-let deviceCookie = null;
-let deviceLoading = null;
+let deviceCookie: string | null = null;
+let deviceLoading: Promise<string> | null = null;
 
-function readDeviceFile() {
+function readDeviceFile(): string | null {
   try {
     const raw = JSON.parse(fs.readFileSync(DEVICE_FILE, 'utf8'));
     if (raw?.cookie) return raw.cookie;
@@ -84,13 +112,13 @@ function readDeviceFile() {
   return null;
 }
 
-function writeDeviceFile(cookie) {
+function writeDeviceFile(cookie: string): void {
   try {
     fs.writeFileSync(DEVICE_FILE, JSON.stringify({ cookie, createdAt: new Date().toISOString() }, null, 2));
   } catch { /* 目录不可写时退化为内存态，不影响本次运行 */ }
 }
 
-async function ensureDevice() {
+async function ensureDevice(): Promise<string> {
   if (deviceCookie) return deviceCookie;
   if (deviceLoading) return deviceLoading;
   deviceLoading = (async () => {
@@ -115,15 +143,22 @@ async function ensureDevice() {
   }
 }
 
-async function refreshDevice() {
+async function refreshDevice(): Promise<string> {
   deviceCookie = null;
   try { fs.unlinkSync(DEVICE_FILE); } catch { /* 没有就算了 */ }
   navCache = null;
   return ensureDevice();
 }
 
+export interface HttpOptions {
+  cookie?: string;
+  timeout?: number;
+  headers?: Record<string, string>;
+}
+
 // 发请求并返回 Response 本体（调用方自己读 body 或 Set-Cookie）。不合并设备 Cookie。
-async function httpFetch(url, { cookie = '', timeout = 15000, headers = {} } = {}) {
+export async function httpFetch(url: string, options: HttpOptions = {}): Promise<Response> {
+  const { cookie = '', timeout = 15000, headers = {} } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
@@ -144,26 +179,26 @@ async function httpFetch(url, { cookie = '', timeout = 15000, headers = {} } = {
   }
 }
 
-async function httpGetRaw(url, opts = {}) {
+async function httpGetRaw(url: string, opts: HttpOptions = {}): Promise<string> {
   const res = await httpFetch(url, opts);
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 160)}`);
   return text;
 }
 
-async function httpGet(url, opts = {}) {
+export async function httpGet(url: string, opts: HttpOptions = {}): Promise<string> {
   let device = '';
   try { device = await ensureDevice(); } catch { /* 取不到就匿名请求 */ }
   const merged = [device, opts.cookie].filter(Boolean).join('; ');
   return httpGetRaw(url, { ...opts, cookie: merged });
 }
 
-async function httpGetJson(url, opts) {
+export async function httpGetJson(url: string, opts?: HttpOptions): Promise<any> {
   return JSON.parse(await httpGet(url, opts));
 }
 
-function formatError(json) {
-  const map = {
+function formatError(json: any): string {
+  const map: Record<string, string> = {
     '-412': '请求被风控拦截，建议补充 Cookie 或降低请求频率',
     '-352': '风控校验失败，请稍后重试或补充 Cookie',
     '-403': '访问被拒绝，视频可能已删除或需要登录',
@@ -173,13 +208,20 @@ function formatError(json) {
   return map[String(json.code)] || json.message || '未知错误';
 }
 
-async function getWbiKeys(cookie) {
+interface WbiKeys {
+  imgKey: string;
+  subKey: string;
+}
+
+let navCache: { ts: number; keys: WbiKeys } | null = null;
+
+async function getWbiKeys(cookie: string): Promise<WbiKeys> {
   if (navCache && Date.now() - navCache.ts < 3600000) return navCache.keys;
   const json = await httpGetJson(`${API}/x/web-interface/nav`, { cookie });
   // 未登录时 code=-101，但 wbi_img 仍有效，不能按 code 判失败。
   const wbi = json.data?.wbi_img;
   if (!wbi?.img_url || !wbi?.sub_url) throw new Error(`nav 接口失败：${formatError(json)}`);
-  const keys = {
+  const keys: WbiKeys = {
     imgKey: wbi.img_url.slice(wbi.img_url.lastIndexOf('/') + 1).split('.')[0],
     subKey: wbi.sub_url.slice(wbi.sub_url.lastIndexOf('/') + 1).split('.')[0],
   };
@@ -187,19 +229,22 @@ async function getWbiKeys(cookie) {
   return keys;
 }
 
-function getMixinKey(imgKey, subKey) {
+function getMixinKey(imgKey: string, subKey: string): string {
   const raw = imgKey + subKey;
   return MIXIN_KEY_ENC_TAB.map((i) => raw[i] || '').join('').slice(0, 32);
 }
 
-async function signParams(params, cookie) {
+export async function signParams(
+  params: Record<string, string | number>,
+  cookie: string,
+): Promise<string> {
   const { imgKey, subKey } = await getWbiKeys(cookie);
   const mixinKey = getMixinKey(imgKey, subKey);
-  const entries = Object.entries(params)
+  const entries: [string, string][] = Object.entries(params)
     .filter(([k]) => k !== 'w_rid' && k !== 'wts')
-    .map(([k, v]) => [k, String(v).replace(/[!'()*]/g, '')])
-    .sort((a, b) => a[0].localeCompare(b[0]));
-  entries.push(['wts', Math.floor(Date.now() / 1000)]);
+    .map(([k, v]) => [k, String(v).replace(/[!'()*]/g, '')]);
+  entries.sort((a, b) => a[0].localeCompare(b[0]));
+  entries.push(['wts', String(Math.floor(Date.now() / 1000))]);
   const query = entries
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&');
@@ -207,7 +252,7 @@ async function signParams(params, cookie) {
   return `${query}&w_rid=${wRid}`;
 }
 
-function normalizePic(pic) {
+export function normalizePic(pic: unknown): string {
   const s = String(pic || '');
   if (!s) return '';
   if (s.startsWith('//')) return `https:${s}`;
@@ -215,16 +260,16 @@ function normalizePic(pic) {
 }
 
 // B 站给没设置封面的合集返回一张官方占位图，不如视频自己的封面。
-function isDefaultCover(pic) {
+export function isDefaultCover(pic: unknown): boolean {
   return /viedeo_material_default|_default\.png/i.test(String(pic || ''));
 }
 
-function coverOf(seasonCover, fallback) {
+export function coverOf(seasonCover: unknown, fallback: unknown): string {
   const c = normalizePic(seasonCover);
   return c && !isDefaultCover(c) ? c : normalizePic(fallback);
 }
 
-function parseDuration(input) {
+export function parseDuration(input: number | string | null | undefined): number {
   if (typeof input === 'number') return input;
   const s = String(input || '').trim();
   if (!s) return 0;
@@ -234,16 +279,16 @@ function parseDuration(input) {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-function stripHtml(text) {
+function stripHtml(text: unknown): string {
   const plain = String(text || '').replace(/<[^>]+>/g, '');
   return decodeEntities(plain).trim();
 }
 
 // B 站标题里会带 &amp; / &quot; / &#39; 这类实体，只去标签会原样显示在卡片上。
-const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-function decodeEntities(text) {
-  return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (raw, body) => {
+function decodeEntities(text: unknown): string {
+  return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (raw, body: string) => {
     const name = body.toLowerCase();
     if (name.startsWith('#')) {
       const code = name.startsWith('#x') ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
@@ -256,31 +301,159 @@ function decodeEntities(text) {
 
 // 缓存 key 的身份指纹。匿名与登录必须分开，否则扫码后仍读到匿名结果。
 // 只取 hash 前 8 位，不把 SESSDATA 写进 key（key 可能出现在调试输出里）。
-function cookieTag(cookie) {
+export function cookieTag(cookie: string | null | undefined): string {
   if (!cookie) return 'anon';
   return crypto.createHash('sha1').update(String(cookie)).digest('hex').slice(0, 8);
 }
 
-async function getVideoInfo(bvid, cookie = '') {
+// ---------- B 站响应结构（只声明用到的字段，其余留空） ----------
+
+export interface Owner {
+  name?: string;
+}
+
+export interface PageRef {
+  cid: number;
+  part?: string;
+  duration?: number;
+}
+
+export interface SeasonEpisode {
+  bvid: string;
+  cid: number;
+  title: string;
+  pic: string;
+  duration: number;
+  author: string;
+}
+
+export interface VideoInfo {
+  bvid: string;
+  cid: number;
+  title: string;
+  pic: string;
+  duration: number;
+  desc?: string;
+  owner?: Owner;
+  pages?: PageRef[];
+  page?: { duration?: number };
+  ugc_season?: {
+    id?: number;
+    title?: string;
+    cover?: string;
+    intro?: string;
+    ep_count?: number;
+    sections?: Array<{ episodes?: Array<{ bvid: string; cid: number; title?: string; arc?: { title?: string; pic?: string; duration?: number | string; author?: Owner } }> }>;
+  };
+}
+
+export interface AudioStream {
+  id: number;
+  baseUrl: string;
+  backupUrl?: string[];
+  bandwidth?: number;
+  mimeType?: string;
+}
+
+export interface PlayInfo {
+  dash?: { audio?: AudioStream[] };
+}
+
+export interface QualityInfo {
+  id: number;
+  label: string;
+  note: string;
+  rank: number;
+  kbps: number;
+}
+
+export interface AudioSelection {
+  baseUrl: string;
+  backupUrl: string[];
+  bandwidth: number;
+  mimeType: string;
+  id: number;
+  quality: QualityInfo;
+  available: QualityInfo[];
+}
+
+export interface SearchItem {
+  bvid: string;
+  title: string;
+  author: string;
+  pic: string;
+  duration: number;
+  views: number;
+  pubdate: number;
+}
+
+export interface SearchResult {
+  items: SearchItem[];
+  numResults: number;
+  numPages: number;
+  page: number;
+}
+
+export interface Chapter {
+  from: number;
+  to: number;
+  title: string;
+}
+
+export interface SeasonResult {
+  kind: 'season' | 'compilation';
+  seedBvid: string;
+  seasonId: string | number;
+  title: string;
+  cover: string;
+  author: string;
+  intro: string;
+  epCount: number;
+  duration?: number;
+  chapters?: Chapter[];
+  episodes: SeasonEpisode[];
+}
+
+export interface RegionArchive {
+  bvid: string;
+  title: string;
+  pic?: string;
+  duration?: number | string;
+  owner?: Owner;
+  stat?: { view?: number };
+  cid?: number;
+}
+
+export interface NormalizedVideo {
+  bvid: string;
+  title: string;
+  author: string;
+  pic: string;
+  duration: number;
+  views: number;
+  cid?: number;
+}
+
+export async function getVideoInfo(bvid: string, cookie = ''): Promise<VideoInfo> {
   return cache.wrap(`view:${bvid}:${cookieTag(cookie)}`, 10 * 60 * 1000, async () => {
     const url = `${API}/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`;
-    let json = null;
+    let json: any = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      json = await httpGetJson(url, { cookie }).catch((err) => ({ code: -1, message: err.message }));
+      json = await httpGetJson(url, { cookie }).catch((err: Error) => ({ code: -1, message: err.message }));
       if (!isRiskControl(json)) break;
       await sleep(300 + attempt * 350);
     }
     if (json.code !== 0) {
       // 网络层失败时 json 是 { code: -1, message }，属于临时错误。
-      const cls = json.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(json.code);
+      const cls: Classified = json.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(json.code);
       throw new BiliError(`获取视频信息失败（${json.code}）：${formatError(json)}`, cls);
     }
-    return json.data;
+    return json.data as VideoInfo;
   });
 }
 
-async function getPlayInfo(bvid, cid, cookie = '') {
-  let lastError = null;
+export async function getPlayInfo(bvid: string, cid: number | string, cookie = ''): Promise<PlayInfo> {
+  let lastError: any = null;
   const fnvals = /SESSDATA/.test(cookie) ? [FNVAL_HIRES, FNVAL] : [FNVAL];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -293,11 +466,11 @@ async function getPlayInfo(bvid, cid, cookie = '') {
         fourk: 1,
       }, cookie);
       const json = await httpGetJson(`${API}/x/player/wbi/playurl?${query}`, { cookie });
-      if (json.code === 0 && json.data) return json.data;
+      if (json.code === 0 && json.data) return json.data as PlayInfo;
       lastError = json;
       if (!isRiskControl(json)) break;
     } catch (err) {
-      lastError = { code: -1, message: err.message };
+      lastError = { code: -1, message: err instanceof Error ? err.message : String(err) };
       break;
     }
     await sleep(350 + attempt * 400);
@@ -310,21 +483,23 @@ async function getPlayInfo(bvid, cid, cookie = '') {
     fnver: '0',
     fourk: '1',
   })}`;
-  let json;
+  let json: any;
   try {
     json = await httpGetJson(fallback, { cookie });
   } catch (err) {
-    throw new BiliError(`获取播放地址失败：${err.message}`, { code: 'NETWORK', kind: 'retry' });
+    throw new BiliError(`获取播放地址失败：${err instanceof Error ? err.message : String(err)}`, { code: 'NETWORK', kind: 'retry' });
   }
   if (json.code !== 0) {
     const detail = lastError?.message ? `；新版接口：${lastError.message}` : '';
-    const cls = isRiskControl(json) ? { code: 'RATE_LIMITED', kind: 'retry' } : classifyCode(json.code, { unavailable: 'NO_AUDIO_TRACK' });
+    const cls: Classified = isRiskControl(json)
+      ? { code: 'RATE_LIMITED', kind: 'retry' }
+      : classifyCode(json.code, { unavailable: 'NO_AUDIO_TRACK' });
     throw new BiliError(`获取播放地址失败（${json.code}）：${formatError(json)}${detail}`, cls);
   }
-  return json.data;
+  return json.data as PlayInfo;
 }
 
-function qualityInfo(audio) {
+export function qualityInfo(audio: AudioStream): QualityInfo {
   const tier = QUALITY_TIERS.find((t) => t.id === audio.id);
   const kbps = Math.round((audio.bandwidth || 0) / 1000);
   return {
@@ -338,10 +513,10 @@ function qualityInfo(audio) {
 
 // mode: auto=最高可用 / standard=固定 30280 / low=固定 30216。
 // 固定档缺失时退到码率相邻的档：standard 退到最高，low 退到最低。
-function pickAudio(playInfo, mode = 'auto') {
+export function pickAudio(playInfo: PlayInfo | null | undefined, mode: QualityMode = 'auto'): AudioSelection | null {
   const raw = playInfo?.dash?.audio || [];
   if (!raw.length) return null;
-  const byId = new Map();
+  const byId = new Map<number, AudioStream>();
   for (const a of raw) {
     const current = byId.get(a.id);
     if (!current || (a.bandwidth || 0) > (current.bandwidth || 0)) byId.set(a.id, a);
@@ -349,7 +524,7 @@ function pickAudio(playInfo, mode = 'auto') {
   const items = [...byId.values()].map((a) => ({ audio: a, q: qualityInfo(a) }));
   const byRankDesc = [...items].sort((x, y) => y.q.rank - x.q.rank || (y.audio.bandwidth || 0) - (x.audio.bandwidth || 0));
   const byBwAsc = [...items].sort((x, y) => (x.audio.bandwidth || 0) - (y.audio.bandwidth || 0));
-  const tier = (id) => items.find((x) => x.audio.id === id);
+  const tier = (id: number) => items.find((x) => x.audio.id === id);
 
   let chosen;
   if (mode === 'low') chosen = tier(TIER_LOW) || byBwAsc[0];
@@ -367,29 +542,38 @@ function pickAudio(playInfo, mode = 'auto') {
   };
 }
 
-function isRiskControl(json) {
+function isRiskControl(json: any): boolean {
   return json?.code === -412 || json?.code === -352 || Boolean(json?.data?.v_voucher);
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function signedSearch(params, cookie) {
+async function signedSearch(params: Record<string, string | number>, cookie: string): Promise<any> {
   const query = await signParams(params, cookie);
   return httpGetJson(`${API}/x/web-interface/wbi/search/type?${query}`, { cookie });
 }
 
-async function searchVideos({ keyword, page = 1, pageSize = 20, order = 'totalrank', cookie = '' }) {
+export interface SearchOptions {
+  keyword: string;
+  page?: number;
+  pageSize?: number;
+  order?: string;
+  cookie?: string;
+}
+
+export async function searchVideos(options: SearchOptions): Promise<SearchResult> {
+  const { keyword, page = 1, pageSize = 20, order = 'totalrank', cookie = '' } = options;
   const key = `search:${keyword}:${page}:${pageSize}:${order}:${cookieTag(cookie)}`;
   return cache.wrap(key, 5 * 60 * 1000, async () => {
     const params = { search_type: 'video', keyword, page, page_size: pageSize, order };
 
     // v_voucher 是概率性抽样挑战（实测同一设备连续请求会时通时不通），
     // 原样重试的成功率远高于更换设备标识。
-    let json = null;
+    let json: any = null;
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      json = await signedSearch(params, cookie).catch((err) => ({ code: -1, message: err.message }));
+      json = await signedSearch(params, cookie).catch((err: Error) => ({ code: -1, message: err.message }));
       if (!isRiskControl(json)) break;
       await sleep(350 + attempt * 400);
       if (attempt === 2) await refreshDevice().catch(() => {});
@@ -399,9 +583,9 @@ async function searchVideos({ keyword, page = 1, pageSize = 20, order = 'totalra
     }
     if (json.code !== 0) throw new BiliError(`搜索失败（${json.code}）：${formatError(json)}`, classifyCode(json.code));
 
-    const raw = (json.data?.result || []).filter((x) => x && x.bvid);
+    const raw = (json.data?.result || []).filter((x: any) => x && x.bvid);
     return {
-      items: raw.map((x) => ({
+      items: raw.map((x: any) => ({
         bvid: x.bvid,
         title: stripHtml(x.title),
         author: x.author || x.uname || '',
@@ -419,12 +603,12 @@ async function searchVideos({ keyword, page = 1, pageSize = 20, order = 'totalra
 
 // 歌单有两种：真合集（ugc_season）和拼盘（一个长视频）。
 // 先按合集拿；不是合集但时长够长，就按分 P 展开成「集数」，单 P 时附带章节。
-async function getSeason(bvid, cookie = '') {
+export async function getSeason(bvid: string, cookie = ''): Promise<SeasonResult | null> {
   return cache.wrap(`season:${bvid}:${cookieTag(cookie)}`, 30 * 60 * 1000, async () => {
     const info = await getVideoInfo(bvid, cookie);
     const season = info.ugc_season;
     if (season && Array.isArray(season.sections)) {
-      const episodes = [];
+      const episodes: SeasonEpisode[] = [];
       for (const section of season.sections) {
         for (const ep of section.episodes || []) {
           episodes.push({
@@ -441,7 +625,7 @@ async function getSeason(bvid, cookie = '') {
         return {
           kind: 'season',
           seedBvid: bvid,
-          seasonId: season.id,
+          seasonId: season.id as number,
           title: stripHtml(season.title),
           cover: coverOf(season.cover, episodes[0].pic),
           author: info.owner?.name || '',
@@ -453,7 +637,9 @@ async function getSeason(bvid, cookie = '') {
     }
     if (!isCompilation(info)) return null;
 
-    const pages = Array.isArray(info.pages) && info.pages.length ? info.pages : [{ cid: info.cid, part: info.title, duration: info.duration }];
+    const pages: PageRef[] = Array.isArray(info.pages) && info.pages.length
+      ? info.pages
+      : [{ cid: info.cid, part: info.title, duration: info.duration }];
     const episodes = pages.map((p) => ({
       bvid,
       cid: p.cid,
@@ -478,22 +664,30 @@ async function getSeason(bvid, cookie = '') {
   });
 }
 
-async function getChapters(bvid, cid, cookie = '') {
+export async function getChapters(bvid: string, cid: number | string, cookie = ''): Promise<Chapter[]> {
   try {
     const json = await httpGetJson(`${API}/x/player/v2?bvid=${encodeURIComponent(bvid)}&cid=${encodeURIComponent(cid)}`, { cookie });
     if (json.code !== 0) return [];
-    return (json.data?.view_points || []).map((v) => ({
+    return (json.data?.view_points || []).map((v: any) => ({
       from: v.from,
       to: v.to,
       title: String(v.content || '').trim(),
-    })).filter((v) => v.title);
+    })).filter((v: Chapter) => v.title);
   } catch {
     return [];
   }
 }
 
-async function getRegionVideos({ rid = 3, pn = 1, ps = 30, cookie = '' } = {}) {
-  let lastError = null;
+export interface RegionOptions {
+  rid?: number;
+  pn?: number;
+  ps?: number;
+  cookie?: string;
+}
+
+export async function getRegionVideos(options: RegionOptions = {}): Promise<{ archives?: RegionArchive[] }> {
+  const { rid = 3, pn = 1, ps = 30, cookie = '' } = options;
+  let lastError: any = null;
   for (const url of [
     `${API}/x/web-interface/newlist?rid=${rid}&pn=${pn}&ps=${ps}`,
     `${API}/x/web-interface/dynamic/region?rid=${rid}&pn=${pn}&ps=${ps}`,
@@ -504,14 +698,14 @@ async function getRegionVideos({ rid = 3, pn = 1, ps = 30, cookie = '' } = {}) {
       if (json.code === 0 && json.data) return json.data;
       lastError = json;
     } catch (err) {
-      lastError = { code: -1, message: err.message };
+      lastError = { code: -1, message: err instanceof Error ? err.message : String(err) };
     }
   }
-  const cls = lastError?.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(lastError?.code);
+  const cls: Classified = lastError?.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(lastError?.code);
   throw new BiliError(`获取分区列表失败（${lastError?.code ?? '未知'}）：${formatError(lastError || {})}`, cls);
 }
 
-function normalizeVideo(item) {
+export function normalizeVideo(item: RegionArchive): NormalizedVideo {
   return {
     bvid: item.bvid,
     title: stripHtml(item.title),
@@ -523,32 +717,17 @@ function normalizeVideo(item) {
   };
 }
 
-module.exports = {
+export function getDeviceCookie(): Promise<string> {
+  return ensureDevice().catch(() => '');
+}
+
+export {
   UA,
   REFERER,
-  httpFetch,
-  httpGet,
-  httpGetJson,
-  getDeviceCookie: () => ensureDevice().catch(() => ''),
-  getVideoInfo,
-  getPlayInfo,
-  pickAudio,
-  qualityInfo,
   QUALITY_TIERS,
-  searchVideos,
-  getSeason,
-  getChapters,
-  getRegionVideos,
-  normalizeVideo,
-  normalizePic,
-  isDefaultCover,
-  coverOf,
-  parseDuration,
+  FNVAL,
   formatError,
-  cookieTag,
-  BiliError,
   classifyCode,
   isCompilation,
-  FNVAL,
-  signParams,
+  stripHtml,
 };

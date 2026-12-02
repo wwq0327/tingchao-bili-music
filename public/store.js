@@ -1,5 +1,7 @@
 'use strict';
 
+// @ts-check
+
 // 数据层。介质有两套：
 //   Electron 内：经 preload 桥接写 <userData>/library.json（业务数据）与 credentials.json（凭证）
 //   浏览器内：退回 localStorage
@@ -18,6 +20,7 @@ const QUALITY_VALUES = ['auto', 'standard', 'low'];
 const storeBridge = (window.tingchao && typeof window.tingchao.storeLoad === 'function') ? window.tingchao : null;
 const useFile = Boolean(storeBridge);
 
+/** @returns {StoreDb} */
 const defaultDB = () => ({
   version: SCHEMA_VERSION,
   albums: [
@@ -38,9 +41,13 @@ const defaultDB = () => ({
   stats: { totalPlayed: 0 },
 });
 
+/**
+ * @param {unknown} input
+ * @returns {StoreDb}
+ */
 function migrate(input) {
   const base = defaultDB();
-  const src = (input && typeof input === 'object' && !Array.isArray(input)) ? input : {};
+  const src = /** @type {Record<string, any>} */ ((input && typeof input === 'object' && !Array.isArray(input)) ? input : {});
   const fromVersion = Number(src.version) || 1;
   const db = { ...base, ...src };
 
@@ -60,12 +67,15 @@ function migrate(input) {
   return db;
 }
 
+/** @type {StoreDb | null} */
 let db = null;
+/** @type {number | null} */
 let saveTimer = null;
 let savePending = false;
 
+/** @returns {StoreDb | null} */
 function readFromFile() {
-  if (!useFile) return null;
+  if (!useFile || !storeBridge) return null;
   try {
     const res = storeBridge.storeLoad();
     if (res && res.db && typeof res.db === 'object') return res.db;
@@ -73,6 +83,7 @@ function readFromFile() {
   return null;
 }
 
+/** @returns {any} */
 function readFromLocalStorage() {
   try {
     const text = localStorage.getItem(DB_KEY);
@@ -80,6 +91,7 @@ function readFromLocalStorage() {
   } catch { return null; }
 }
 
+/** @returns {StoreDb} */
 function loadDB() {
   if (db) return db;
   let source = 'file';
@@ -96,14 +108,15 @@ function loadDB() {
 
 function flushSave() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  if (!savePending || !db) return;
+  const snapshot = db;
+  if (!savePending || !snapshot || !storeBridge) return;
   savePending = false;
-  try { storeBridge.storeSave(db); } catch { /* 主进程会记到 logs/store.log */ }
+  try { storeBridge.storeSave(snapshot); } catch { /* 主进程会记到 logs/store.log */ }
 }
 
 // 渲染层防抖：拖动音量时每次 input 都会调 saveDB，不能每次都跨进程传整份数据
 function pendingWrite() {
-  if (!useFile) {
+  if (!useFile || !storeBridge) {
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch { /* 配额满时放弃 */ }
     return;
   }
@@ -124,6 +137,10 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
+/**
+ * @param {any} track
+ * @returns {Track}
+ */
 function normalize(track) {
   return {
     bvid: track.bvid || '',
@@ -142,7 +159,7 @@ const Store = {
 
   // 数据文件所在目录；浏览器模式下为空。设置页用来展示「数据位置」
   dataDir() {
-    if (!useFile) return '';
+    if (!useFile || !storeBridge) return '';
     try { return storeBridge.storePath() || ''; } catch { return ''; }
   },
 

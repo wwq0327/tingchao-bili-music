@@ -3,12 +3,13 @@
   "version": "2.2.0",
   "private": true,
   "description": "听潮 · B 站音乐桌面播放器（Electron + 原生 JavaScript，无前端框架与打包步骤）",
-  "main": "electron-main.js",
+  "main": "dist/electron-main.js",
   "scripts": {
+    "build": "node scripts/build.js --force",
     "start": "node scripts/start.js",
-    "web": "node server.js",
-    "verify": "node verify.js",
-    "typecheck": "tsc -p tsconfig.json"
+    "web": "node scripts/build.js && node dist/server.js",
+    "verify": "node scripts/build.js && node dist/verify.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json"
   },
   "engines": {
     "node": ">=18"

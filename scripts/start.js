@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { ensureBuild } = require('./build.js');
 
 // 这些变量是宿主终端/沙箱注入的。应用只访问 127.0.0.1 与 B 站（Node 直连），
 // Chromium 对回环地址的代理豁免各版本不一，统一清掉以免页面空白。
@@ -40,7 +41,8 @@ function buildLaunchConfig(platform, extraArgs = []) {
   env.NO_PROXY = '127.0.0.1,localhost';
   env.no_proxy = '127.0.0.1,localhost';
 
-  const appEntry = path.join(__dirname, '..', 'electron-main.js');
+  // 源码迁到 TypeScript 后，Electron 跑的是编译产物；入口在 dist/ 下。
+  const appEntry = path.join(__dirname, '..', 'dist', 'electron-main.js');
   const args = platform === 'linux' ? [...LINUX_FLAGS, appEntry] : [appEntry];
   return { env, args: [...args, ...extraArgs] };
 }
@@ -58,6 +60,7 @@ function resolveElectron() {
 }
 
 function main() {
+  if (!ensureBuild()) process.exit(1);
   const electron = resolveElectron();
   const { env, args } = buildLaunchConfig(process.platform, process.argv.slice(2));
   const child = spawn(electron, args, { env, stdio: 'inherit' });

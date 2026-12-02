@@ -1,8 +1,6 @@
-'use strict';
+// 音轨可用性自检：拿 5 个真实视频样本，打印实测码率与可用档位。
 
-// @ts-check
-
-const bili = require('./lib/bili');
+import * as bili from './lib/bili';
 
 const SAMPLES = [
   'BV1wcyYzoEE6',
@@ -37,7 +35,7 @@ const cookie = process.env.BILI_COOKIE || '';
         console.log(`         全部档位 ${all}`);
       }
     } catch (err) {
-      console.log(`[失败]   ${bvid}  ${err.message}`);
+      console.log(`[失败]   ${bvid}  ${err instanceof Error ? err.message : String(err)}`);
     }
     await new Promise((r) => setTimeout(r, 800));
   }
