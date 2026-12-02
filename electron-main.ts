@@ -21,6 +21,11 @@ if (process.platform === 'linux') {
 // 启动器用 `electron <入口文件>` 启动，没有 package.json 上下文时 app.getName() 会退化成
 // Electron，userData 落到通用的 Electron 目录；一旦后续改名或换启动方式，数据目录跟着漂移。
 app.setName('tingchao-bili-music');
+// Linux dock / 启动器按窗口的 WM_CLASS 认应用：setName 之后 Electron 写入的
+// WM_CLASS 就是 "tingchao-bili-music"，Unity / GNOME 拿它去匹配同名 .desktop
+// （tingchao-bili-music.desktop）。所以图标能不能显示，取决于
+// scripts/install-desktop.sh 有没有把入口装进 ~/.local/share/applications，
+// 以及入口里的 StartupWMClass 是否与之相同。Electron 33 没有 setDesktopName。
 try {
   app.setPath('userData', path.join(app.getPath('appData'), 'tingchao-bili-music'));
 } catch (err) {
@@ -71,9 +76,13 @@ function writeStatus(payload: unknown): void {
 // ---------- 主窗口 ----------
 
 function createMainWindow(): void {
-  const icon = fs.existsSync(path.join(PUBLIC_DIR, 'icons', 'app-256.png'))
-    ? path.join(PUBLIC_DIR, 'icons', 'app-256.png')
-    : path.join(PUBLIC_DIR, 'icon.svg');
+  // 图标以 NativeImage 形式传入（字符串路径在部分平台会被忽略）。
+  // 注意：XWayland 下 Electron 33 并不会把它写进窗口的 _NET_WM_ICON（实测为空），
+  // Linux dock / alt-tab 实际取的是同名 .desktop 里的 Icon；
+  // 这个参数主要对 Windows 的窗口图标和任务栏生效。
+  const iconPng = path.join(PUBLIC_DIR, 'icons', 'app-256.png');
+  const iconImage = nativeImage.createFromPath(iconPng);
+  const icon = iconImage.isEmpty() ? path.join(PUBLIC_DIR, 'icon.svg') : iconImage;
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -81,7 +90,6 @@ function createMainWindow(): void {
     minWidth: 980,
     minHeight: 660,
     title: '听潮 · B 站音乐',
-    // nativeImage 对 SVG 支持有限，Linux 任务栏常显示空白；优先用导出的 PNG。
     icon,
     backgroundColor: '#f5f7fa',
     webPreferences: {

@@ -40,13 +40,21 @@ bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 
 ### Linux 桌面入口（仅 Linux 需要）
 
-macOS/Windows 直接 `npm start` 即可，不需要这一步。仓库里的 `听潮.desktop` 是模板（`@PROJECT_DIR@` 占位，不含任何个人路径）。执行安装脚本后，会按项目实际路径生成 `~/.local/share/applications/tingchao-bili-music.desktop`：
+macOS/Windows 直接 `npm start` 即可，不需要这一步。
+
+**Linux 上不装这一步，dock / 启动器里会是 Electron 的默认齿轮图标。** 桌面环境按窗口 WM_CLASS（`tingchao-bili-music`）去找同名 `.desktop`，找不到就退回默认图标——窗口自身的 `icon` 参数在 XWayland 下不会写进 `_NET_WM_ICON`，指望不上。
+
+仓库里的 `听潮.desktop` 是模板（`@PROJECT_DIR@`、`@ICON_PATH@` 占位，不含个人路径）。安装脚本会：
+
+- 生成 `~/.local/share/applications/tingchao-bili-music.desktop`，写入 `Exec` 绝对路径与 `StartupWMClass`
+- 把 `public/icons/app-256.png` 装到 `~/.local/share/icons/hicolor/512x512/apps/tingchao-bili-music.png`，`Icon=` 用主题名而不是绝对路径（dock 对主题图标的缓存更可靠）
+- 刷新 desktop / icon 缓存并标记信任
 
 ```bash
 bash scripts/install-desktop.sh
 ```
 
-若桌面环境提示「未信任」，按脚本输出执行 `gio set ... metadata::trusted true`。
+装完重新启动应用即可看到图标；若 dock 仍显示旧图标，注销重新登录一次。
 
 ## 功能
 
