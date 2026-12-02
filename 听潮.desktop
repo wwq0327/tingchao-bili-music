@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=听潮 · B站音乐
+Comment=B 站音乐视频独立播放器，支持收藏、喜欢与历史记录
+# 这是模板：@PROJECT_DIR@ 由 scripts/install-desktop.sh 替换为实际项目根目录。
+# 不要直接把本文件复制到 applications 目录（占位符不会被解析）。
+Exec=@PROJECT_DIR@/start.sh
+Icon=@PROJECT_DIR@/public/icons/app-256.png
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=true

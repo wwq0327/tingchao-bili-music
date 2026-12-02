@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<title>听潮 · B 站音乐</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2.3 5-5 2.3 2.3-5z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM23 9l-6 6M17 9l6 6"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-repeat-1" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3M11 10h1v4"/></symbol>
+  <symbol id="i-repeat-off" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3M4 4l16 16"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></symbol>
+  <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h-2zM19 15h2v2h-2zM15 19h2v2h-2zM19 19h2v2h-2zM9 12h6"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">听</div>
+      <div class="brand-text">
+        <div class="brand-name">听潮</div>
+        <div class="brand-sub">B 站音乐播放器</div>
+      </div>
+      <div class="win-controls" id="winControls">
+        <button id="winMin" title="最小化"><svg class="ic"><use href="#i-minus"/></svg></button>
+        <button id="winClose" title="收进托盘"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="discover">
+        <svg class="nav-icon"><use href="#i-compass"/></svg><span>发现</span>
+      </button>
+      <button class="nav-item" data-view="liked">
+        <svg class="nav-icon heart"><use href="#i-heart"/></svg><span>我喜欢的</span>
+        <span class="nav-count" id="likedCount">0</span>
+      </button>
+      <button class="nav-item" data-view="history">
+        <svg class="nav-icon"><use href="#i-clock"/></svg><span>最近播放</span>
+        <span class="nav-count" id="historyCount">0</span>
+      </button>
+
+      <div class="nav-section">我的歌单</div>
+      <div id="playlistNav" class="sub-nav"></div>
+
+      <div class="nav-section nav-section-row">
+        <span>我的专辑</span>
+        <button id="newAlbumBtn" class="mini-add" title="新建专辑"><svg class="ic"><use href="#i-plus"/></svg></button>
+      </div>
+      <div id="albumNav" class="sub-nav"></div>
+    </nav>
+
+    <div class="sidebar-footer">
+      <button id="settingsBtn" class="footer-btn"><svg class="ic"><use href="#i-settings"/></svg>设置与数据</button>
+      <div class="footer-note">本地存储 · 数据不上传</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button id="backBtn" class="icon-btn ghost hidden" title="返回"><svg class="ic"><use href="#i-arrow-left"/></svg></button>
+      <div class="breadcrumb" id="breadcrumb">发现</div>
+      <div class="search-wrap">
+        <svg class="search-icon"><use href="#i-search"/></svg>
+        <input id="searchInput" type="text" placeholder="搜索 B 站视频、歌单，或粘贴 BV 号" autocomplete="off">
+        <button id="searchClear" class="search-clear hidden" title="清除"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="topbar-actions">
+        <select id="quality" title="音质">
+          <option value="auto">最高可用</option>
+          <option value="standard">标准</option>
+          <option value="low">节省流量</option>
+        </select>
+        <button id="refreshBtn" class="icon-btn" title="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+
+      <section id="viewDiscover" class="view">
+        <div class="banner hidden" id="degradedBanner"></div>
+        <div class="page-head">
+          <h1>发现</h1>
+          <p>按风格或场景浏览，滚动到底自动加载</p>
+        </div>
+        <div class="cat-group">
+          <div class="cat-label">风格</div>
+          <div class="chips" id="chipsGenre"></div>
+        </div>
+        <div class="cat-group">
+          <div class="cat-label">场景</div>
+          <div class="chips" id="chipsScene"></div>
+        </div>
+
+        <div class="section hidden" id="playlistSection">
+          <div class="section-head">
+            <h2>推荐歌单</h2>
+            <span class="section-sub">来自 B 站合集，整单连播</span>
+          </div>
+          <div class="playlist-row" id="playlistRow"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <h2 id="feedTitle">华语流行</h2>
+            <span class="section-sub">单曲</span>
+          </div>
+          <div class="grid" id="trackGrid"></div>
+          <div class="list-status" id="feedStatus"></div>
+        </div>
+        <div class="sentinel" id="sentinel"></div>
+      </section>
+
+      <section id="viewSearch" class="view hidden">
+        <div class="page-head">
+          <h1 id="searchTitle">搜索</h1>
+          <p id="searchSub"></p>
+        </div>
+        <div class="toolbar">
+          <div class="tabs" id="searchTabs">
+            <button class="tab active" data-type="video">单曲</button>
+            <button class="tab" data-type="playlist">歌单</button>
+          </div>
+          <select id="searchOrder" class="select-sm">
+            <option value="totalrank">综合排序</option>
+            <option value="pubdate">最新发布</option>
+            <option value="click">最多播放</option>
+            <option value="stow">最多收藏</option>
+          </select>
+        </div>
+        <div class="grid" id="searchGrid"></div>
+        <div class="list-status" id="searchStatus"></div>
+        <div class="sentinel" id="searchSentinel"></div>
+      </section>
+
+      <section id="viewPlaylist" class="view hidden">
+        <div class="playlist-hero" id="playlistHero"></div>
+        <div class="tracklist" id="playlistTracks"></div>
+      </section>
+
+      <section id="viewList" class="view hidden">
+        <div class="page-head">
+          <h1 id="listTitle"></h1>
+          <p id="listSub"></p>
+        </div>
+        <div class="grid" id="listGrid"></div>
+        <div class="list-status" id="listStatus"></div>
+      </section>
+
+    </div>
+
+    <footer class="playbar">
+      <div class="playbar-cover">
+        <img id="cover" alt="封面">
+        <div id="coverPlaceholder" class="cover-placeholder"><svg class="ic"><use href="#i-music"/></svg></div>
+      </div>
+      <div class="playbar-track">
+        <div id="nowTitle" class="now-title">未选择曲目</div>
+        <div id="nowAuthor" class="now-author">从发现页或歌单中选择</div>
+      </div>
+      <div class="playbar-actions">
+        <button id="likeBtn" class="pb-btn" title="喜欢"><svg class="ic"><use href="#i-heart"/></svg></button>
+        <button id="favBtn" class="pb-btn" title="收藏到专辑"><svg class="ic"><use href="#i-plus"/></svg></button>
+      </div>
+      <div class="playbar-center">
+        <div class="transport">
+          <button id="prevBtn" title="上一首"><svg class="ic"><use href="#i-prev"/></svg></button>
+          <button id="playBtn" class="play-main" title="播放/暂停"><svg class="ic"><use href="#i-play"/></svg></button>
+          <button id="nextBtn" title="下一首"><svg class="ic"><use href="#i-next"/></svg></button>
+        </div>
+        <div class="progress">
+          <span id="currentTime" class="time">0:00</span>
+          <div class="seek-wrap">
+            <input id="seek" class="seek" type="range" min="0" max="1000" value="0">
+            <div id="chapterTicks" class="ticks"></div>
+          </div>
+          <span id="remainTime" class="time"></span>
+          <span id="hqTag" class="hq-tag hidden" title="当前音轨含高保真档位"></span>
+          <span id="bitrate" class="bitrate" title="实测码率">--</span>
+        </div>
+      </div>
+      <div class="playbar-right">
+        <button id="loopBtn" class="mode-btn" title="循环模式"><svg class="ic"><use href="#i-repeat"/></svg><span>列表循环</span></button>
+        <button id="muteBtn" class="pb-btn" title="静音"><svg class="ic"><use href="#i-volume"/></svg></button>
+        <input id="volume" class="volume" type="range" min="0" max="100" value="80">
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div id="settingsModal" class="modal hidden">
+  <div class="modal-card wide">
+    <h2>设置与数据</h2>
+    <div class="settings-block">
+      <label>B 站账号</label>
+      <div id="loginBox" class="login-box"></div>
+      <details class="manual-cookie">
+        <summary>手动填写 Cookie</summary>
+        <p class="hint">只在扫码登录不可用时才需要。填 SESSDATA 的值或整段 Cookie 都可以，只保留 SESSDATA，且仅保存在本机。</p>
+        <textarea id="cookieInput" rows="3" placeholder="SESSDATA=xxxxxxxx"></textarea>
+        <div class="data-actions manual-actions">
+          <button id="saveCookieBtn" class="btn ghost">保存 Cookie</button>
+        </div>
+      </details>
+    </div>
+    <div class="settings-block">
+      <label>数据位置</label>
+      <p class="hint" id="dataPathText">读取中...</p>
+      <p class="hint">听歌记录、歌单、喜欢与登录状态保存在本机这个目录，随改动即时写入，重启不会丢失。</p>
+    </div>
+    <div class="settings-block">
+      <label>数据备份</label>
+      <p class="hint">导出为 JSON 文件，或在另一台设备导入。包含专辑、喜欢、历史、歌单收藏；不含登录凭证，换设备后需重新扫码。</p>
+      <div class="data-actions">
+        <button id="exportBtn" class="btn ghost">导出数据</button>
+        <button id="importBtn" class="btn ghost">导入数据</button>
+        <input id="importFile" type="file" accept="application/json" hidden>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button id="closeModalBtn" class="btn primary">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="qrModal" class="modal hidden">
+  <div class="modal-card qr-card">
+    <h2>扫码登录 B 站</h2>
+    <div id="qrStage" class="qr-stage"></div>
+    <div id="qrStatus" class="qr-status">正在获取二维码...</div>
+    <div class="modal-actions">
+      <button id="closeQrBtn" class="btn ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="albumModal" class="modal hidden">
+  <div class="modal-card">
+    <h2 id="albumModalTitle">新建专辑</h2>
+    <input id="albumNameInput" type="text" placeholder="专辑名称" maxlength="30">
+    <div class="modal-actions">
+      <button id="deleteAlbumBtn" class="btn danger hidden">删除专辑</button>
+      <button id="cancelAlbumBtn" class="btn ghost">取消</button>
+      <button id="confirmAlbumBtn" class="btn primary">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="favModal" class="modal hidden">
+  <div class="modal-card">
+    <h2>收藏到专辑</h2>
+    <div id="favAlbumList" class="fav-album-list"></div>
+    <div class="modal-actions">
+      <button id="closeFavBtn" class="btn ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/vendor/qrcode.js"></script>
+<script src="/store.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

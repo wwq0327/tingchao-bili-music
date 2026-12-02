@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<!-- 托盘弹窗播放卡的本地封面占位图：蓝绿渐变 + 白色音符，替代远程封面 -->
+<defs>
+<linearGradient id="gc" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#2470c4"/>
+<stop offset="1" stop-color="#0f8069"/>
+</linearGradient>
+</defs>
+<rect width="64" height="64" rx="12" fill="url(#gc)"/>
+<path d="M26 40V13l22-4v27" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="20.5" cy="40" r="6" fill="#ffffff"/>
+<circle cx="42.5" cy="35" r="6" fill="#ffffff"/>
+</svg>

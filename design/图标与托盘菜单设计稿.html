@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>听潮 · 图标与托盘菜单设计稿</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --ink: #17233b;
+    --soft: #5d6b80;
+    --faint: #96a1b0;
+    --line: #e4e9f0;
+    --line-strong: #cfd8e3;
+    --blue: #1d5fa6;
+    --blue-deep: #174e8c;
+    --blue-soft: #e9f2fb;
+    --teal: #0f8069;
+    --teal-soft: #e8f5f1;
+    --red: #c0453b;
+    --red-soft: #fff7f6;
+    --orange: #bf6a1c;
+    --shadow: 0 6px 20px rgba(23, 35, 59, .10);
+    --shadow-sm: 0 1px 3px rgba(23, 35, 59, .06);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 34px 28px 70px; }
+
+  .hero { margin-bottom: 30px; }
+  .eyebrow {
+    display: inline-block; font-size: 11px; letter-spacing: 1.2px; color: var(--blue);
+    background: var(--blue-soft); border: 1px solid #d5e5f4; border-radius: 999px;
+    padding: 3px 11px; margin-bottom: 12px;
+  }
+  h1 { font-size: 27px; margin: 0 0 8px; letter-spacing: .3px; font-weight: 650; }
+  .hero p { margin: 0; color: var(--soft); font-size: 12.5px; max-width: 760px; }
+
+  .section-title { display: flex; align-items: baseline; gap: 12px; margin: 34px 0 14px; }
+  .section-title h2 { font-size: 18px; margin: 0; font-weight: 650; }
+  .section-title span { font-size: 11.5px; color: var(--faint); }
+
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  @media (max-width: 980px) { .grid3 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .card-head { padding: 16px 18px 13px; border-bottom: 1px solid var(--line); }
+  .card-head .row { display: flex; align-items: center; gap: 8px; }
+  .tag {
+    font-size: 10px; font-weight: 600; letter-spacing: .5px; padding: 2px 8px; border-radius: 5px;
+    background: var(--blue-soft); color: var(--blue);
+  }
+  .tag.red { background: #fbecea; color: var(--red); }
+  .tag.teal { background: var(--teal-soft); color: var(--teal); }
+  .card-head h3 { font-size: 15px; margin: 0; font-weight: 600; }
+  .card-head p { margin: 5px 0 0; font-size: 11.5px; color: var(--soft); }
+
+  .icon-stage {
+    height: 218px; display: grid; place-items: center; background: #f8fafc;
+    background-image: linear-gradient(rgba(23,35,59,.035) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(23,35,59,.035) 1px, transparent 1px);
+    background-size: 22px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .icon-main { width: 148px; height: 148px; filter: drop-shadow(0 10px 16px rgba(23,35,59,.14)); }
+  .sizes { display: flex; align-items: flex-end; gap: 20px; padding: 13px 18px 15px; border-bottom: 1px solid var(--line); }
+  .sz { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 10px; color: var(--faint); }
+  .sz .tile { display: grid; place-items: center; background: #f2f5f9; border: 1px solid var(--line); border-radius: 8px; }
+  .s18 { width: 18px; height: 18px; }
+  .s32 { width: 32px; height: 32px; }
+  .s48 { width: 48px; height: 48px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 18px 2px; }
+  .sw-item { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .sw { width: 16px; height: 16px; border-radius: 5px; border: 1px solid rgba(23,35,59,.1); }
+  .notes { padding: 10px 18px 16px; }
+  .notes b { display: block; font-size: 11px; color: var(--ink); margin: 7px 0 0; }
+  .notes p { margin: 2px 0 0; font-size: 11.5px; color: var(--soft); }
+
+  .rule-box {
+    background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--blue);
+    border-radius: 10px; padding: 14px 18px; margin-bottom: 18px;
+  }
+  .rule-box b { font-size: 12.5px; }
+  .rule-box ul { margin: 8px 0 0; padding-left: 18px; color: var(--soft); font-size: 11.5px; }
+  .rule-box li { margin: 2px 0; }
+
+  .mockup { background: #eef2f7; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .osbar {
+    height: 34px; background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 10px;
+    position: relative; box-shadow: var(--shadow-sm);
+  }
+  .os-title { position: absolute; left: 12px; font-size: 10.5px; color: var(--faint); letter-spacing: .3px; }
+  .tray-icon { width: 22px; height: 22px; border-radius: 6px; background: var(--blue); display: grid; place-items: center; }
+  .tray-icon svg { width: 22px; height: 22px; }
+  .clock { font-size: 10.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+  .pop {
+    background: #fff; border: 1px solid #dce3ec; border-radius: 12px;
+    box-shadow: 0 18px 45px rgba(23,35,59,.18); overflow: hidden; margin-top: 10px;
+  }
+  .pop-wrap { display: flex; justify-content: flex-end; padding-right: 30px; }
+  .pop-row { display: flex; align-items: flex-start; justify-content: flex-end; gap: 10px; padding-right: 24px; margin-top: 10px; }
+  .pop1 { width: 340px; }
+  .pop2 { width: 392px; }
+  .pop3-main { width: 272px; background: #fff; border: 1px solid #dce3ec; border-radius: 12px; box-shadow: 0 18px 45px rgba(23,35,59,.18); overflow: hidden; }
+  .pop3-sub { width: 216px; background: #fff; border: 1px solid #dce3ec; border-radius: 12px; box-shadow: 0 18px 45px rgba(23,35,59,.18); overflow: hidden; }
+
+  .np-row { display: flex; gap: 10px; padding: 13px 14px 8px; align-items: center; }
+  .cover-mini {
+    width: 42px; height: 42px; border-radius: 8px; flex-shrink: 0;
+    background: linear-gradient(135deg, #2470c4, #0f8069); color: #fff; display: grid; place-items: center;
+  }
+  .cover-mini .mi { width: 21px; height: 21px; }
+  .np-text { min-width: 0; flex: 1; }
+  .np-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-meta { font-size: 10.5px; color: var(--soft); margin-top: 2px; }
+  .progress { height: 3px; background: var(--line); border-radius: 9px; margin-top: 8px; overflow: hidden; }
+  .progress .fill { display: block; height: 100%; width: 23%; background: var(--blue); border-radius: 9px; }
+
+  .transport { display: flex; align-items: center; gap: 8px; padding: 6px 14px 12px; }
+  .tbtn {
+    width: 30px; height: 30px; border: 1px solid var(--line); background: #fff; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink); flex-shrink: 0;
+  }
+  .tbtn .mi { width: 14px; height: 14px; }
+  .tbtn.primary {
+    width: 36px; height: 36px; background: var(--blue); border-color: var(--blue); color: #fff;
+    box-shadow: 0 4px 10px rgba(29,95,166,.25);
+  }
+  .tbtn.primary .mi { width: 16px; height: 16px; }
+  .spacer { flex: 1; }
+  .vol-wrap { display: flex; align-items: center; gap: 7px; color: var(--soft); }
+  .vol-wrap .mi { width: 15px; height: 15px; }
+  .vol-track { width: 68px; height: 4px; border-radius: 99px; background: var(--line); position: relative; }
+  .vol-track .fill { position: absolute; left: 0; top: 0; height: 4px; width: 72%; border-radius: 99px; background: var(--blue); }
+  .vol-track .fill::after {
+    content: ""; position: absolute; right: -5px; top: -3px; width: 10px; height: 10px;
+    border-radius: 50%; background: #fff; border: 2px solid var(--blue);
+  }
+  .pct { font-size: 10.5px; color: var(--soft); font-variant-numeric: tabular-nums; min-width: 27px; text-align: right; }
+
+  .sep { height: 1px; background: var(--line); margin: 0 8px; }
+  .mlist { list-style: none; margin: 0; padding: 6px; }
+  .mlist li {
+    display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px;
+    font-size: 12.5px; color: var(--ink);
+  }
+  .mlist li:hover { background: var(--blue-soft); }
+  .mlist li .mi { width: 15px; height: 15px; color: var(--soft); }
+  .mlist li .label { flex: 1; min-width: 0; }
+  .mlist li .chev { width: 12px; height: 12px; color: var(--faint); }
+  kbd {
+    font-family: inherit; font-size: 9.5px; color: var(--faint); background: #f5f7fa;
+    border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; white-space: nowrap;
+  }
+  .sub-val { font-size: 10.5px; color: var(--soft); white-space: nowrap; }
+  .mlist li.quit { color: var(--red); }
+  .mlist li.quit .mi { color: var(--red); }
+  .hint { text-align: right; font-size: 10.5px; color: var(--soft); padding: 9px 4px 0; }
+
+  .now-card {
+    margin: 12px; padding: 11px; background: var(--blue-soft); border: 1px solid #d5e5f4;
+    border-radius: 10px; display: flex; gap: 11px; align-items: center;
+  }
+  .cover-lg {
+    width: 56px; height: 56px; border-radius: 9px; flex-shrink: 0; color: #fff;
+    background: linear-gradient(135deg, #2470c4, #0f8069); display: grid; place-items: center;
+  }
+  .cover-lg .mi { width: 26px; height: 26px; }
+  .now-text { flex: 1; min-width: 0; }
+  .now-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now-meta { font-size: 10.5px; color: var(--soft); margin: 2px 0 0; }
+  .bar-row { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 9.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .bar-row .progress { flex: 1; margin: 0; background: #cfe0f0; }
+  .bar-row .progress .fill { background: var(--blue); }
+  .big-transport { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 2px 0 13px; }
+  .big {
+    width: 34px; height: 34px; border: 1px solid var(--line); background: #fff; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink);
+  }
+  .big .mi { width: 15px; height: 15px; }
+  .big.ghost { width: 28px; height: 28px; border-color: transparent; color: var(--soft); }
+  .big.ghost .mi { width: 14px; height: 14px; }
+  .big.primary {
+    width: 50px; height: 50px; background: var(--blue); border-color: var(--blue); color: #fff;
+    box-shadow: 0 5px 14px rgba(29,95,166,.28);
+  }
+  .big.primary .mi { width: 20px; height: 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 12px 12px; }
+  .tile {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 4px;
+    background: #f7f9fc; border: 1px solid var(--line); border-radius: 9px; font-size: 11px; color: var(--ink);
+  }
+  .tile .mi { width: 17px; height: 17px; color: var(--blue); }
+  .exit-wide {
+    margin: 0 12px 12px; width: calc(100% - 24px); padding: 8px; border: 1px solid #ecd2ce;
+    background: var(--red-soft); color: var(--red); border-radius: 9px; font-size: 12px;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+  }
+  .exit-wide .mi { width: 15px; height: 15px; }
+
+  .mini-head { display: flex; gap: 9px; padding: 12px; align-items: center; }
+  .mini-cover { width: 34px; height: 34px; border-radius: 7px; flex-shrink: 0; background: linear-gradient(135deg, #2470c4, #0f8069); }
+  .mini-head .np-title { font-size: 11.5px; }
+  .mini-head .np-meta { font-size: 10px; }
+  .mini-transport { display: flex; justify-content: center; gap: 16px; padding: 0 0 11px; }
+  .mini-transport .tbtn { width: 28px; height: 28px; }
+  .mini-transport .tbtn.primary { width: 34px; height: 34px; }
+  .mini-vol { display: flex; align-items: center; gap: 8px; padding: 0 14px 12px; color: var(--soft); }
+  .mini-vol .mi { width: 15px; height: 15px; }
+  .mini-vol .vol-track { flex: 1; width: auto; }
+  .sub-label { text-align: right; font-size: 10px; color: var(--soft); padding: 0 4px 4px 0; }
+  .sub-title { font-size: 10px; color: var(--faint); letter-spacing: .8px; padding: 9px 12px 2px; }
+  .sub-panel .mlist li { font-size: 12px; padding: 7px 9px; }
+  .sub-panel .mlist li .mi { width: 14px; height: 14px; }
+
+  .why {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+    padding: 13px 18px 16px; border-top: 1px solid var(--line); background: #fbfcfe;
+    font-size: 11.5px; color: var(--soft); line-height: 1.6;
+  }
+  .why b { display: block; color: var(--ink); font-size: 11px; margin-bottom: 1px; }
+
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 12px; }
+  th, td { padding: 10px 13px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { background: #f8fafc; font-weight: 600; font-size: 11.5px; color: var(--soft); }
+  tbody tr:last-child td { border-bottom: none; }
+  td:first-child { color: var(--soft); width: 130px; }
+  .yes { color: var(--teal); font-weight: 600; }
+  .mid { color: var(--orange); }
+
+  .verdict {
+    margin-top: 30px; background: linear-gradient(120deg, #eaf3fc, #f0faf7);
+    border: 1px solid #cfe0f0; border-radius: 14px; padding: 20px 22px;
+  }
+  .verdict h2 { margin: 0 0 8px; font-size: 17px; }
+  .verdict p { margin: 5px 0; font-size: 12.5px; color: var(--soft); }
+  .verdict strong { color: var(--ink); }
+  .foot { margin-top: 22px; font-size: 11px; color: var(--faint); }
+
+  .mi {
+    width: 16px; height: 16px; display: inline-block; vertical-align: middle; flex-shrink: 0;
+    fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  }
+</style>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="gradA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f92d8"/><stop offset="1" stop-color="#174e8c"/>
+    </linearGradient>
+    <linearGradient id="gradB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d5fa6"/><stop offset="1" stop-color="#0f8069"/>
+    </linearGradient>
+  </defs>
+
+  <symbol id="ico-a" viewBox="0 0 128 128">
+    <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#gradA)"/>
+    <path d="M22 84c10-12 18 12 28 0s18 12 28 0 17 8 28-3" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <rect x="40" y="50" width="10" height="21" rx="5" fill="#ffffff" opacity=".9"/>
+    <rect x="59" y="37" width="10" height="35" rx="5" fill="#ffffff"/>
+    <rect x="78" y="54" width="10" height="17" rx="5" fill="#ffffff" opacity=".9"/>
+    <path d="M28 42c8-8 14 6 22 0" fill="none" stroke="#c9e6f8" stroke-width="4" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="ico-b" viewBox="0 0 128 128">
+    <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#gradB)"/>
+    <path d="M34 74c0-25 13-40 30-40s30 15 30 40" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+    <rect x="25" y="66" width="19" height="36" rx="9.5" fill="#ffffff"/>
+    <rect x="84" y="66" width="19" height="36" rx="9.5" fill="#ffffff"/>
+    <path d="M38 50c8-8 14 6 22 0s14 6 22 0 10 4 14 0" fill="none" stroke="#c9eef0" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M45 98c7-6 13 6 20 0" fill="none" stroke="#0f8069" stroke-width="3.5" stroke-linecap="round" opacity=".55"/>
+  </symbol>
+
+  <symbol id="ico-c" viewBox="0 0 128 128">
+    <rect x="4" y="4" width="120" height="120" rx="26" fill="#c0453b"/>
+    <rect x="14" y="14" width="100" height="100" rx="18" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="2"/>
+    <rect x="29" y="36" width="27" height="26" rx="4" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <path d="M72 30v56" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+    <path d="M62 48h30" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+    <path d="M62 68c8-9 15 8 28-3" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+    <path d="M29 92c9-8 17 8 27 0s18 8 28 0 14 5 18 0" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+  </symbol>
+
+  <symbol id="tray-mark" viewBox="0 0 24 24">
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="#1d5fa6"/>
+    <path d="M5 15c3-3 5 3 8 0s5 2 6-1" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+    <path d="M9 7v5M14.5 8.5v3.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/><circle cx="6.5" cy="6.7" r=".8" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6.5 5.5v13"/><path d="M19 6.5l-10 5.5 10 5.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M17.5 5.5v13"/><path d="M5 6.5l10 5.5-10 5.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9c1.3 1.5 1.3 4.5 0 6M18 6.5c2.5 3 2.5 8 0 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-lyric" viewBox="0 0 24 24"><path d="M4 6h9M4 11h13M4 16h8"/><path d="M18 8v7"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l3 2M9 2.5h6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-quality" viewBox="0 0 24 24"><rect x="4" y="14" width="4" height="6" rx="1" fill="currentColor" stroke="none"/><rect x="10" y="10" width="4" height="10" rx="1" fill="currentColor" stroke="none"/><rect x="16" y="5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 4l3 3-3 3M20 7H8a4 4 0 0 0-4 4v1M7 20l-3-3 3-3M4 17h12a4 4 0 0 0 4-4v-1"/></symbol>
+  <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.5M20 5v6h-6"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 3v7"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.3A4 4 0 0 1 12 8.3a4 4 0 0 1 7 2.4C19 15.6 12 20 12 20z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M4 7h4l8 10h4M4 17h4l3-4M15 10l1-3h4M19 4l3 3-3 3M19 14l3 3-3 3"/></symbol>
+</svg>
+
+<div class="wrap">
+
+  <header class="hero">
+    <div class="eyebrow">听潮 · 视觉设计方案 0.1</div>
+    <h1>图标与常驻托盘菜单</h1>
+    <p>三套图标方案、三套托盘弹出层设计稿。全部沿用现有界面的浅色面板与主色 <strong>#1d5fa6</strong>，并补入「潮」的识别元素。本页是设计稿，不是程序代码；确认方案后再进入实现。</p>
+    <p style="margin-top:9px;padding:7px 12px;background:#e8f5f1;border:1px solid #cfe6df;border-radius:8px;display:inline-block"><strong>最终选定：图标 A「潮汐声波」+ 菜单方案 2「卡片控制台」。</strong> 2026-12-02 用户确认，三套方案保留作对比与追溯。</p>
+  </header>
+
+  <div class="section-title"><h2>一、图标设计 · 三套方案</h2><span>同一位置：桌面图标 / 任务栏 / 托盘，需同时看得清 18px 与 128px</span></div>
+
+  <div class="grid3">
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag">方案 A</span><h3>潮汐声波</h3></div>
+        <p>抽象现代派：声波从潮线中升起，像一段正在播放的均衡器。</p>
+      </div>
+      <div class="icon-stage"><svg class="icon-main"><use href="#ico-a"/></svg></div>
+      <div class="sizes">
+        <div class="sz"><div class="tile" style="width:32px;height:32px"><svg class="s18"><use href="#ico-a"/></svg></div><span>18px</span></div>
+        <div class="sz"><div class="tile" style="width:48px;height:48px"><svg class="s32"><use href="#ico-a"/></svg></div><span>32px</span></div>
+        <div class="sz"><div class="tile" style="width:66px;height:66px"><svg class="s48"><use href="#ico-a"/></svg></div><span>48px</span></div>
+      </div>
+      <div class="swatches">
+        <span class="sw-item"><i class="sw" style="background:#2f92d8"></i>#2F92D8</span>
+        <span class="sw-item"><i class="sw" style="background:#174e8c"></i>#174E8C</span>
+        <span class="sw-item"><i class="sw" style="background:#ffffff"></i>纯白图形</span>
+      </div>
+      <div class="notes">
+        <b>识别逻辑</b><p>底部波形是「潮」，上方三根竖条是「正在播放的音乐」，不靠文字也能读懂。</p>
+        <b>取舍</b><p>大尺寸很好看；18px 时三根竖条会并成一小块，细节略有损失。</p>
+        <b>适合</b><p>偏现代、想和现有蓝色图标顺滑换代的选择。</p>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag teal">方案 B</span><h3>耳机潮汐</h3></div>
+        <p>具象耳机轮廓，头梁本身是一道潮线，蓝绿渐变连接「B 站」与「听潮」。</p>
+      </div>
+      <div class="icon-stage"><svg class="icon-main"><use href="#ico-b"/></svg></div>
+      <div class="sizes">
+        <div class="sz"><div class="tile" style="width:32px;height:32px"><svg class="s18"><use href="#ico-b"/></svg></div><span>18px</span></div>
+        <div class="sz"><div class="tile" style="width:48px;height:48px"><svg class="s32"><use href="#ico-b"/></svg></div><span>32px</span></div>
+        <div class="sz"><div class="tile" style="width:66px;height:66px"><svg class="s48"><use href="#ico-b"/></svg></div><span>48px</span></div>
+      </div>
+      <div class="swatches">
+        <span class="sw-item"><i class="sw" style="background:#1d5fa6"></i>#1D5FA6</span>
+        <span class="sw-item"><i class="sw" style="background:#0f8069"></i>#0F8069</span>
+        <span class="sw-item"><i class="sw" style="background:#ffffff"></i>纯白图形</span>
+      </div>
+      <div class="notes">
+        <b>识别逻辑</b><p>耳机是最短的「音乐播放器」符号，耳罩内侧留白，缩到 18px 仍是清楚的耳机。</p>
+        <b>取舍</b><p>识别最稳，但与市面音乐 App 的耳机图标同构，靠蓝绿渐变和潮线区分。</p>
+        <b>适合</b><p>托盘常驻、任务栏小图标优先的选择。</p>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag red">方案 C</span><h3>听潮印章</h3></div>
+        <p>朱砂色圆角印章，把「听」字抽象成方口与潮纹，带一点中文气质。</p>
+      </div>
+      <div class="icon-stage"><svg class="icon-main"><use href="#ico-c"/></svg></div>
+      <div class="sizes">
+        <div class="sz"><div class="tile" style="width:32px;height:32px"><svg class="s18"><use href="#ico-c"/></svg></div><span>18px</span></div>
+        <div class="sz"><div class="tile" style="width:48px;height:48px"><svg class="s32"><use href="#ico-c"/></svg></div><span>32px</span></div>
+        <div class="sz"><div class="tile" style="width:66px;height:66px"><svg class="s48"><use href="#ico-c"/></svg></div><span>48px</span></div>
+      </div>
+      <div class="swatches">
+        <span class="sw-item"><i class="sw" style="background:#c0453b"></i>#C0453B</span>
+        <span class="sw-item"><i class="sw" style="background:#ffffff"></i>米白线条</span>
+        <span class="sw-item"><i class="sw" style="background:#17233b"></i>深墨背景</span>
+      </div>
+      <div class="notes">
+        <b>识别逻辑</b><p>「口」作听、右下笔画像潮水退去，红底白线在浅色任务栏里非常跳。</p>
+        <b>取舍</b><p>个性最强，但脱离现有蓝色体系；笔画细，18px 下会糊成一团红点。</p>
+        <b>适合</b><p>想让产品在任务栏里一眼被认出、不追求通用的选择。</p>
+      </div>
+    </article>
+
+  </div>
+
+  <div class="section-title"><h2>二、托盘菜单设计 · 三套方案</h2><span>关闭窗口后音频继续播放，所有操作从任务栏图标弹出层完成</span></div>
+
+  <div class="rule-box">
+    <b>三套方案共用的交互约定</b>
+    <ul>
+      <li>点击窗口「关闭」= 隐藏到托盘，播放状态、队列与进度都保留；不销毁窗口。</li>
+      <li>单击托盘图标 = 展开/收起菜单；双击托盘图标 = 显示主界面；主界面关闭仍回托盘。</li>
+      <li>「退出听潮」只出现在菜单里；退出前若正在播放，给出一次轻提示（不打断播放）。</li>
+      <li>菜单不包含播放列表全文，只显示当前曲目与必要控制，避免托盘层变得过重。</li>
+    </ul>
+  </div>
+
+  <div class="grid3" style="grid-template-columns:1fr">
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag">方案 1</span><h3>经典分区 · 快操作</h3></div>
+        <p>当前曲目 + 播放条 + 音量在同一块，下面是常规菜单项。最像成熟桌面软件，操作路径最短。</p>
+      </div>
+      <div class="mockup">
+        <div class="osbar">
+          <span class="os-title">任务栏 / 系统托盘</span>
+          <span class="tray-icon"><svg><use href="#tray-mark"/></svg></span>
+          <span class="clock">14:02</span>
+        </div>
+        <div class="pop-wrap">
+          <div class="pop pop1">
+            <div class="np-row">
+              <div class="cover-mini"><svg class="mi"><use href="#i-note"/></svg></div>
+              <div class="np-text">
+                <div class="np-title">潮声渐起 · 第 3 集</div>
+                <div class="np-meta">听潮电台 · 04:12 / 18:36</div>
+                <div class="progress"><span class="fill"></span></div>
+              </div>
+            </div>
+            <div class="transport">
+              <button class="tbtn"><svg class="mi"><use href="#i-prev"/></svg></button>
+              <button class="tbtn primary"><svg class="mi"><use href="#i-pause"/></svg></button>
+              <button class="tbtn"><svg class="mi"><use href="#i-next"/></svg></button>
+              <span class="spacer"></span>
+              <span class="vol-wrap"><svg class="mi"><use href="#i-volume"/></svg><span class="vol-track"><span class="fill"></span></span></span>
+              <span class="pct">72%</span>
+            </div>
+            <div class="sep"></div>
+            <ul class="mlist">
+              <li><svg class="mi"><use href="#i-window"/></svg><span class="label">显示主界面</span><kbd>双击图标</kbd></li>
+              <li><svg class="mi"><use href="#i-lyric"/></svg><span class="label">歌词窗口</span><kbd>L</kbd></li>
+              <li><svg class="mi"><use href="#i-list"/></svg><span class="label">播放队列</span><span class="sub-val">12 首</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+              <li><svg class="mi"><use href="#i-loop"/></svg><span class="label">播放模式</span><span class="sub-val">列表循环</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+              <li><svg class="mi"><use href="#i-quality"/></svg><span class="label">音质</span><span class="sub-val">最高可用</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+              <li><svg class="mi"><use href="#i-timer"/></svg><span class="label">定时关闭</span><span class="sub-val">未设置</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+              <li><svg class="mi"><use href="#i-settings"/></svg><span class="label">设置与数据</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+            </ul>
+            <div class="sep"></div>
+            <ul class="mlist">
+              <li class="quit"><svg class="mi"><use href="#i-exit"/></svg><span class="label">退出听潮</span><kbd>Ctrl+Q</kbd></li>
+            </ul>
+          </div>
+        </div>
+        <div class="hint">单击托盘展开 · 双击显示主界面 · 点击空白处收起</div>
+      </div>
+      <div class="why">
+        <div><b>信息层级</b>当前曲目 → 播放控制 → 功能入口 → 退出，四层，视线从上往下走完。</div>
+        <div><b>交互</b>播放/暂停/上下曲/音量全部在首屏，常用操作不用进二级菜单。</div>
+        <div><b>取舍</b>高度约 420px，在竖屏或任务栏靠下时需要向上弹出；但学习成本最低。</div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag teal">方案 2</span><h3>卡片控制台 · 全功能</h3></div>
+        <p>把托盘当成一个小型遥控器：大播放键、带封面的播放卡、功能宫格，退出按钮独占底部。</p>
+      </div>
+      <div class="mockup">
+        <div class="osbar">
+          <span class="os-title">任务栏 / 系统托盘</span>
+          <span class="tray-icon"><svg><use href="#tray-mark"/></svg></span>
+          <span class="clock">14:02</span>
+        </div>
+        <div class="pop-wrap">
+          <div class="pop pop2">
+            <div class="now-card">
+              <div class="cover-lg"><svg class="mi"><use href="#i-note"/></svg></div>
+              <div class="now-text">
+                <div class="now-title">潮声渐起 · 第 3 集</div>
+                <div class="now-meta">听潮电台 · 最高可用</div>
+                <div class="bar-row"><span>04:12</span><span class="progress"><span class="fill"></span></span><span>18:36</span></div>
+              </div>
+            </div>
+            <div class="big-transport">
+              <span class="big ghost"><svg class="mi"><use href="#i-shuffle"/></svg></span>
+              <button class="big"><svg class="mi"><use href="#i-prev"/></svg></button>
+              <button class="big primary"><svg class="mi"><use href="#i-pause"/></svg></button>
+              <button class="big"><svg class="mi"><use href="#i-next"/></svg></button>
+              <span class="big ghost"><svg class="mi"><use href="#i-loop"/></svg></span>
+            </div>
+            <div class="mini-vol">
+              <svg class="mi"><use href="#i-volume"/></svg>
+              <span class="vol-track"><span class="fill"></span></span>
+              <svg class="mi"><use href="#i-mute"/></svg>
+              <span class="pct">72%</span>
+            </div>
+            <div class="tiles">
+              <div class="tile"><svg class="mi"><use href="#i-window"/></svg>主界面</div>
+              <div class="tile"><svg class="mi"><use href="#i-lyric"/></svg>歌词</div>
+              <div class="tile"><svg class="mi"><use href="#i-timer"/></svg>定时</div>
+              <div class="tile"><svg class="mi"><use href="#i-heart"/></svg>我喜欢的</div>
+              <div class="tile"><svg class="mi"><use href="#i-list"/></svg>歌单</div>
+              <div class="tile"><svg class="mi"><use href="#i-settings"/></svg>设置</div>
+            </div>
+            <div class="exit-wide"><svg class="mi"><use href="#i-exit"/></svg>退出听潮</div>
+          </div>
+        </div>
+        <div class="hint">宫格项可以用图标 + 文字直接点击，无需展开子菜单</div>
+      </div>
+      <div class="why">
+        <div><b>信息层级</b>播放控制是视觉中心，功能宫格是第二层，退出单独隔离，误触概率低。</div>
+        <div><b>交互</b>随机/循环、音量、收藏、歌词都能一屏触达；适合不想打开主界面的场景。</div>
+        <div><b>取舍</b>面积最大（约 392×480px），信息密度高；小屏笔记本上会显得占地方。</div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div class="row"><span class="tag" style="background:#f1f0fb;color:#5b4ea8">方案 3</span><h3>轻量两级 · 克制版</h3></div>
+        <p>主面板只留最必要项，播放模式、音质、定时、歌单收进悬停展开的二级面板，省托盘空间。</p>
+      </div>
+      <div class="mockup">
+        <div class="osbar">
+          <span class="os-title">任务栏 / 系统托盘</span>
+          <span class="tray-icon"><svg><use href="#tray-mark"/></svg></span>
+          <span class="clock">14:02</span>
+        </div>
+        <div class="sub-label">二级面板在悬停「播放控制」时从右侧展开</div>
+        <div class="pop-row">
+          <div class="pop3-main">
+            <div class="mini-head">
+              <div class="mini-cover"></div>
+              <div class="np-text">
+                <div class="np-title">潮声渐起 · 第 3 集</div>
+                <div class="np-meta">听潮电台 · 04:12</div>
+              </div>
+            </div>
+            <div class="mini-transport">
+              <button class="tbtn"><svg class="mi"><use href="#i-prev"/></svg></button>
+              <button class="tbtn primary"><svg class="mi"><use href="#i-pause"/></svg></button>
+              <button class="tbtn"><svg class="mi"><use href="#i-next"/></svg></button>
+            </div>
+            <div class="mini-vol"><svg class="mi"><use href="#i-volume"/></svg><span class="vol-track"><span class="fill"></span></span><span class="pct">72%</span></div>
+            <div class="sep"></div>
+            <ul class="mlist">
+              <li><svg class="mi"><use href="#i-window"/></svg><span class="label">显示主界面</span><kbd>双击</kbd></li>
+              <li><svg class="mi"><use href="#i-list"/></svg><span class="label">播放控制</span><svg class="mi chev"><use href="#i-chevron"/></svg></li>
+              <li><svg class="mi"><use href="#i-lyric"/></svg><span class="label">歌词窗口</span></li>
+              <li><svg class="mi"><use href="#i-settings"/></svg><span class="label">设置与数据</span></li>
+            </ul>
+            <div class="sep"></div>
+            <ul class="mlist"><li class="quit"><svg class="mi"><use href="#i-exit"/></svg><span class="label">退出听潮</span></li></ul>
+          </div>
+          <div class="pop3-sub sub-panel">
+            <div class="sub-title">播放控制</div>
+            <ul class="mlist">
+              <li><svg class="mi"><use href="#i-loop"/></svg><span class="label">播放模式</span><span class="sub-val">列表</span></li>
+              <li><svg class="mi"><use href="#i-quality"/></svg><span class="label">音质</span><span class="sub-val">最高</span></li>
+              <li><svg class="mi"><use href="#i-timer"/></svg><span class="label">定时关闭</span></li>
+              <li><svg class="mi"><use href="#i-shuffle"/></svg><span class="label">随机播放</span></li>
+              <li><svg class="mi"><use href="#i-list"/></svg><span class="label">播放队列</span></li>
+              <li><svg class="mi"><use href="#i-mute"/></svg><span class="label">静音</span></li>
+              <li><svg class="mi"><use href="#i-heart"/></svg><span class="label">收藏当前</span></li>
+            </ul>
+          </div>
+        </div>
+        <div class="hint">主面板约 272px 宽，二级面板按需出现</div>
+      </div>
+      <div class="why">
+        <div><b>信息层级</b>主面板常显四项，其余全部收进二级；层级清楚，界面最干净。</div>
+        <div><b>交互</b>播放/暂停/上下曲/音量仍在主面板；音质与定时需要多一次悬停。</div>
+        <div><b>取舍</b>占屏最小；二级面板需要鼠标悬停，触屏与键盘用户稍不友好。</div>
+      </div>
+    </article>
+
+  </div>
+
+  <div class="section-title"><h2>三、横向对比</h2><span>按你最在意的两件事看：小尺寸辨识度、托盘操作效率</span></div>
+
+  <table>
+    <thead><tr><th>对比项</th><th>A 潮汐声波</th><th>B 耳机潮汐</th><th>C 听潮印章</th></tr></thead>
+    <tbody>
+      <tr><td>18px 可辨识</td><td class="mid">一般，竖条会糊</td><td class="yes">好，耳机轮廓清楚</td><td class="mid">差，笔画并成红点</td></tr>
+      <tr><td>与现有蓝色界面的衔接</td><td class="yes">顺滑，同色系换代</td><td class="yes">顺滑，蓝到绿有呼应</td><td>断裂，换成红色体系</td></tr>
+      <tr><td>独特性</td><td>中，波形组合常见</td><td>中，靠渐变和潮线</td><td class="yes">高，中文印章少见</td></tr>
+      <tr><td>风格倾向</td><td>现代、播放器感</td><td>直觉、工具感</td><td>文化、品牌感</td></tr>
+    </tbody>
+  </table>
+
+  <table style="margin-top:14px">
+    <thead><tr><th>对比项</th><th>方案 1 经典分区</th><th>方案 2 卡片控制台</th><th>方案 3 轻量两级</th></tr></thead>
+    <tbody>
+      <tr><td>弹出层尺寸</td><td>340 × 约 420px</td><td class="mid">392 × 约 480px</td><td class="yes">272px 主面板 + 按需二级</td></tr>
+      <tr><td>常用播放操作</td><td class="yes">首屏直达</td><td class="yes">首屏直达，按钮更大</td><td class="yes">首屏直达，按钮略小</td></tr>
+      <tr><td>功能丰富度</td><td>齐全，含队列/音质/定时</td><td class="yes">最全，含随机/收藏宫格</td><td>齐全，但藏在二级</td></tr>
+      <tr><td>误触退出风险</td><td>低，退出独立分隔</td><td class="yes">最低，退出独占底部</td><td>低，但退出离主界面近</td></tr>
+      <tr><td>学习成本</td><td class="yes">最低，符合系统菜单习惯</td><td>低，图形化程度高</td><td>中，需要知道有二级面板</td></tr>
+    </tbody>
+  </table>
+
+  <div class="verdict">
+    <h2>最终选择与取舍</h2>
+    <p><strong>最终选定：图标 A「潮汐声波」+ 菜单方案 2「卡片控制台」。</strong> 2026-12-02 用户确认，以本节结论为准。</p>
+    <p>原始建议是 B + 1：耳机轮廓在 18px 下最稳，经典系统菜单的操作路径最短。最终没有采纳这两点，是因为 A 的波形加均衡器更能讲清「听潮」这件事，而方案 2 把播放控制、音量和六个功能入口全放在首屏，操作最直接。</p>
+    <p>A + 2 的代价有两处：A 的三根竖条缩到 18px 会糊，托盘位图需要单独简化绘制，不能只做等比缩放；方案 2 的宫格与滑块无法用系统原生托盘菜单实现，必须做无边框弹出窗口，定位、失焦收起和多显示器适配都要自己处理。实现路径见开发文档。</p>
+  </div>
+
+  <div class="foot">听潮 v2.1.0 · 视觉设计稿 0.1 · 2026-12-02 · 本页只表达外观与交互，不含应用实现代码</div>
+
+</div>
+</body>
+</html>

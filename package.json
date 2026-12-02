@@ -1,0 +1,23 @@
+{
+  "name": "tingchao-bili-music",
+  "version": "2.2.0",
+  "private": true,
+  "description": "听潮 · B 站音乐桌面播放器（Electron + 原生 JavaScript，无前端框架与打包步骤）",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "bash start.sh",
+    "web": "node server.js",
+    "verify": "node verify.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "electron": "33.4.11"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wwq0327/tingchao-bili-music.git"
+  }
+}
