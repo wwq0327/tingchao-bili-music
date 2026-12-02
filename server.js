@@ -1,5 +1,7 @@
 'use strict';
 
+// @ts-check
+
 const path = require('node:path');
 const { createAppServer } = require('./lib/app-server');
 

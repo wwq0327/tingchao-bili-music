@@ -1,5 +1,7 @@
 'use strict';
 
+// @ts-check
+
 const bili = require('./lib/bili');
 
 const SAMPLES = [

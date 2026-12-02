@@ -1,5 +1,7 @@
 'use strict';
 
+// @ts-check
+
 // 跨平台启动器：npm start 与 start.sh 都走这里。
 // 业务逻辑不关心平台；只有 Electron 的启动参数和环境变量需要按平台区分。
 
@@ -23,6 +25,14 @@ const LINUX_FLAGS = [
   '--disable-software-rasterizer',
 ];
 
+/** @type {NodeJS.Signals[]} */
+const SHUTDOWN_SIGNALS = ['SIGINT', 'SIGTERM'];
+
+/**
+ * @param {NodeJS.Platform} platform
+ * @param {string[]} [extraArgs]
+ * @returns {{ env: NodeJS.ProcessEnv, args: string[] }}
+ */
 function buildLaunchConfig(platform, extraArgs = []) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -35,9 +45,12 @@ function buildLaunchConfig(platform, extraArgs = []) {
   return { env, args: [...args, ...extraArgs] };
 }
 
+/** @returns {string} */
 function resolveElectron() {
   try {
-    const binary = require('electron');
+    // electron 包在 Node 里 require 时返回可执行文件路径，类型声明却是 Electron API，
+    // 先当 unknown 再收窄，避免把运行时返回值误当成模块对象。
+    const binary = /** @type {unknown} */ (require('electron'));
     if (typeof binary === 'string' && fs.existsSync(binary)) return binary;
   } catch { /* 下面统一给出可操作的报错 */ }
   console.error('找不到 Electron 可执行文件。请先在项目根目录运行 npm install。');
@@ -49,7 +62,7 @@ function main() {
   const { env, args } = buildLaunchConfig(process.platform, process.argv.slice(2));
   const child = spawn(electron, args, { env, stdio: 'inherit' });
 
-  for (const signal of ['SIGINT', 'SIGTERM']) {
+  for (const signal of SHUTDOWN_SIGNALS) {
     process.on(signal, () => {
       try { child.kill(signal); } catch { /* 子进程可能已退出 */ }
     });

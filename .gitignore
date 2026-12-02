@@ -2,6 +2,8 @@ node_modules/
 device.json
 launch-status.json
 .workbuddy/
+dist/
+*.tsbuildinfo
 
 # 这张预览图含真实 B 站登录二维码（qrcode_key），不随公开仓库发布；
 # 公开版本使用 docs/界面预览-扫码登录-脱敏.png

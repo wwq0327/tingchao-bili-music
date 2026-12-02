@@ -29,8 +29,9 @@ npm install --registry=https://registry.npmmirror.com
 其它运行方式：
 
 ```bash
-npm run web     # 纯网页版，不带窗口外壳：http://127.0.0.1:3100
-npm run verify  # 5 个真实视频样本，打印实测码率与可用音质档位
+npm run web        # 纯网页版，不带窗口外壳：http://127.0.0.1:3100
+npm run verify     # 5 个真实视频样本，打印实测码率与可用音质档位
+npm run typecheck  # TypeScript 类型检查（不产出文件，不改变运行方式）
 bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 ```
 
@@ -102,6 +103,7 @@ bash scripts/install-desktop.sh
 | `lib/categories.js` / `cache.js` / `login.js` / `store-file.js` | 分类关键词、进程内 TTL 缓存、扫码登录、文件存储 |
 | `public/` | 页面、样式、播放器逻辑、数据层、图标、vendored 二维码库 |
 | `scripts/` | 跨平台启动器 `start.js`、托盘图标生成、Linux 桌面入口安装 |
+| `types/` / `tsconfig.json` | TypeScript 类型声明与检查配置；阶段 1 只做 `npm run typecheck`，不产出文件 |
 | `verify.js` | 音轨可用性自检 |
 | `docs/` | 架构文档、各期开发方案、审计报告、变更记录、界面预览 |
 

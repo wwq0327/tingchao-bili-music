@@ -7,13 +7,16 @@
   "scripts": {
     "start": "node scripts/start.js",
     "web": "node server.js",
-    "verify": "node verify.js"
+    "verify": "node verify.js",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
-    "electron": "33.4.11"
+    "@types/node": "^22.20.7",
+    "electron": "33.4.11",
+    "typescript": "^5.9.3"
   },
   "license": "MIT",
   "repository": {

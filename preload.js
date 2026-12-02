@@ -1,10 +1,13 @@
 'use strict';
 
+// @ts-check
+
 // 渲染进程不开 nodeIntegration，只通过这里暴露两个窗口动作。
 // 页面侧用 window.tingchao 是否存在来判断自己运行在 Electron 里。
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('tingchao', {
+/** @type {TingchaoApi} */
+const api = {
   isElectron: true,
   minimize: () => ipcRenderer.send('window-minimize'),
   close: () => ipcRenderer.send('window-close'),
@@ -18,4 +21,6 @@ contextBridge.exposeInMainWorld('tingchao', {
   storeLoad: () => ipcRenderer.sendSync('store:load'),
   storeSave: (db) => ipcRenderer.send('store:save', db),
   storePath: () => ipcRenderer.sendSync('store:path'),
-});
+};
+
+contextBridge.exposeInMainWorld('tingchao', api);

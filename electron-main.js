@@ -1,5 +1,7 @@
 'use strict';
 
+// @ts-check
+
 const path = require('node:path');
 const fs = require('node:fs');
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } = require('electron');
