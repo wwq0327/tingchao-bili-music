@@ -5,7 +5,7 @@
   "description": "听潮 · B 站音乐桌面播放器（Electron + 原生 JavaScript，无前端框架与打包步骤）",
   "main": "electron-main.js",
   "scripts": {
-    "start": "bash start.sh",
+    "start": "node scripts/start.js",
     "web": "node server.js",
     "verify": "node verify.js"
   },

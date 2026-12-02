@@ -8,16 +8,17 @@
 
 ## 快速开始
 
-环境要求：Node.js 18+、npm、Linux/macOS/Windows 桌面环境。Linux 托盘需要桌面环境提供 StatusNotifierItem / AppIndicator 支持（GNOME 需 `ubuntu-appindicators` 一类扩展）。
+环境要求：Node.js 18+、npm、Linux/macOS/Windows 桌面环境。三平台用同一套命令，无需改代码。Linux 托盘需要桌面环境提供 StatusNotifierItem / AppIndicator 支持（GNOME 需 `ubuntu-appindicators` 一类扩展）。
 
 ```bash
 git clone https://github.com/wwq0327/tingchao-bili-music.git
 cd tingchao-bili-music
 npm install          # 安装 Electron 33.4.11；仓库不含二进制
-./start.sh           # 等价于 npm start
+npm start            # Windows / macOS / Linux 通用
+./start.sh           # 仅 Linux：等价于 npm start，供桌面入口使用
 ```
 
-`start.sh` 会清除宿主注入的 `ELECTRON_RUN_AS_NODE` 与 HTTP 代理变量，避免页面空白；并强制走 XWayland 以保证 Linux 托盘行为正常（原因见「托盘交互」）。
+`npm start` 走 `scripts/start.js`：清除宿主注入的 `ELECTRON_RUN_AS_NODE` 与 HTTP 代理变量，避免页面空白；**仅 Linux** 追加 XWayland / `--no-sandbox` / GPU 兼容参数以保证托盘行为正常（原因见「托盘交互」），macOS/Windows 不加这些参数。`start.sh` 只是调用同一启动器的 Linux 薄封装。
 
 国内网络如直连 npm 较慢，可换镜像：
 
@@ -33,9 +34,9 @@ npm run verify  # 5 个真实视频样本，打印实测码率与可用音质档
 bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 ```
 
-### Linux 桌面入口
+### Linux 桌面入口（仅 Linux 需要）
 
-仓库里的 `听潮.desktop` 是模板（`@PROJECT_DIR@` 占位，不含任何个人路径）。执行安装脚本后，会按项目实际路径生成 `~/.local/share/applications/tingchao-bili-music.desktop`：
+macOS/Windows 直接 `npm start` 即可，不需要这一步。仓库里的 `听潮.desktop` 是模板（`@PROJECT_DIR@` 占位，不含任何个人路径）。执行安装脚本后，会按项目实际路径生成 `~/.local/share/applications/tingchao-bili-music.desktop`：
 
 ```bash
 bash scripts/install-desktop.sh
@@ -65,7 +66,7 @@ bash scripts/install-desktop.sh
 | 操作 | 结果 |
 |---|---|
 | 左键单击托盘 | 显示 / 前置**完整主界面** |
-| 右键单击托盘 | 弹出系统原生菜单（15 项），由桌面环境绘制定位，精确贴图标 |
+| 右键单击托盘 | 弹出系统原生菜单（15 项）：Linux 由桌面环境绘制并贴图标，macOS/Windows 由 Electron 弹出 |
 | 双击托盘 | 仍是完整主界面，不会再出现迷你控制台 |
 | 关闭窗口 | 隐藏到托盘，播放继续 |
 | 退出 | 只能在右键菜单点「退出听潮」 |
@@ -78,7 +79,7 @@ bash scripts/install-desktop.sh
 
 | 项 | 位置 / 规则 |
 |---|---|
-| 数据目录 | Linux：`~/.config/tingchao-bili-music/`（设置页「数据位置」可查看实际路径） |
+| 数据目录 | Linux：`~/.config/tingchao-bili-music/`；macOS：`~/Library/Application Support/tingchao-bili-music/`；Windows：`%APPDATA%\tingchao-bili-music\`（设置页「数据位置」显示实际路径） |
 | 业务数据 | `library.json`：歌单、喜欢、历史、统计、非敏感设置 |
 | 登录凭证 | `credentials.json`：`SESSDATA` 与用户资料快照，独立成文件 |
 | 文件权限 | 目录 `0700`、文件 `0600`；写入走临时文件 + `fsync` + 原子 `rename` |
@@ -100,7 +101,7 @@ bash scripts/install-desktop.sh
 | `lib/bili.js` | B 站接口：WBI 签名、设备指纹、风控重试、音质档位、结构化错误 |
 | `lib/categories.js` / `cache.js` / `login.js` / `store-file.js` | 分类关键词、进程内 TTL 缓存、扫码登录、文件存储 |
 | `public/` | 页面、样式、播放器逻辑、数据层、图标、vendored 二维码库 |
-| `scripts/` | 托盘图标生成、Linux 桌面入口安装 |
+| `scripts/` | 跨平台启动器 `start.js`、托盘图标生成、Linux 桌面入口安装 |
 | `verify.js` | 音轨可用性自检 |
 | `docs/` | 架构文档、各期开发方案、审计报告、变更记录、界面预览 |
 
@@ -112,7 +113,7 @@ bash scripts/install-desktop.sh
 - 依赖 B 站非公开接口，平台改版后需更新签名与参数。
 - 无独立音轨的稿件、已删除或充电专属内容会自动跳过；超长拼盘无法拆成单曲；章节依赖 UP 主设置分段，不保证存在。
 - 音轨地址有时效，播放前现取，加载失败自动重取一次；不缓存音轨文件。
-- Linux 托盘依赖桌面环境的 SNI/AppIndicator 支持；托盘不可用时降级为「关闭窗口即退出」。`start.sh` 中的 `--no-sandbox` 是兼容参数，普通桌面建议评估后移除。
+- Linux 托盘依赖桌面环境的 SNI/AppIndicator 支持；托盘不可用时降级为「关闭窗口即退出」。Linux 启动参数中的 `--no-sandbox` 是兼容参数，普通桌面建议评估后移除；macOS/Windows 不会使用这些 Linux 专属参数。托盘图标在 macOS 以模板图渲染（随深浅色反色），Linux/Windows 用彩色图。
 - 尚未验证：大会员扫码与 Hi-Res 音质、隐藏后连续播放 10 分钟长测；随机播放 / 定时关闭 / 歌词三项为计划内未实现。详见 `docs/待处理事项.md`。
 
 ## 文档索引

@@ -6,15 +6,18 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } = require
 const { createAppServer } = require('./lib/app-server');
 const { createStorage } = require('./lib/store-file');
 
-// 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
+// Linux 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
 // right-click 事件不派发、focus() 无法抢前台，导致托盘弹窗定位失效、右键无反应、
 // 双击不切前台。XWayland 兼容 X11 的窗口管理 API，三问题一并解决。
-// 此 switch 必须在 app.whenReady() 之前调用；start.sh 也传了同名命令行参数双保险。
-app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+// 仅 Linux 生效：macOS / Windows 没有 Ozone/Wayland，加了也没有意义。
+// 此 switch 必须在 app.whenReady() 之前调用；启动器也传了同名参数双保险。
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+}
 
 // 应用名与数据目录必须在 ready 之前定死。
-// start.sh 用 `electron electron-main.js` 启动，没有 package.json 上下文时 app.getName() 会退化成
-// Electron，userData 落到通用的 ~/.config/Electron；一旦后续改名或换启动方式，数据目录跟着漂移。
+// 启动器用 `electron <入口文件>` 启动，没有 package.json 上下文时 app.getName() 会退化成
+// Electron，userData 落到通用的 Electron 目录；一旦后续改名或换启动方式，数据目录跟着漂移。
 app.setName('tingchao-bili-music');
 try {
   app.setPath('userData', path.join(app.getPath('appData'), 'tingchao-bili-music'));
@@ -36,10 +39,10 @@ let lastMenuSignature = '';
 
 // 最终交互模型（V7，放弃自绘卡片控制台）：
 //   左键单击  → 直接显示/前置完整主界面（不弹任何菜单，不需要图标坐标）
-//   右键单击  → 系统原生 dbusmenu，GNOME 宿主绘制定位，精确贴图标，承载全部功能
+//   右键单击  → 系统原生菜单：Linux 由桌面环境的 dbusmenu 绘制，macOS/Windows 由 Electron 绘制
 //   双击      → 宿主只发 click，两次都落到 openMainFromTray()，幂等，不会再弹迷你界面
-// 三条让「左键也弹原生菜单」的路都实测不通：ItemIsMenu 恒 false（左键是 Activate）、
-// tray.popUpContextMenu() 在 Linux 是空操作、Menu.popup() 需要 BaseWindow 且落位不贴图标。
+// Linux 下三条让「左键也弹原生菜单」的路都实测不通：ItemIsMenu 恒 false（左键是 Activate）、
+// tray.popUpContextMenu() 是空操作、Menu.popup() 需要 BaseWindow 且落位不贴图标。
 
 function startEmbeddedServer() {
   const server = createAppServer({
@@ -86,7 +89,8 @@ function createMainWindow() {
   // 渲染进程只该和内嵌服务通信。
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.loadURL(`http://127.0.0.1:${serverPort}/`);
-  mainWindow.setMenuBarVisibility(false);
+  // macOS 的菜单栏是全局的，隐藏会把应用菜单一起拿掉；Windows/Linux 才需要隐藏窗口菜单栏
+  if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false);
   // 首次创建时居中，避免由窗口管理器随意落位；后续显示保留用户手动调整的位置
   mainWindow.center();
 
@@ -160,6 +164,10 @@ function buildTrayImage() {
     const hq = nativeImage.createFromPath(path.join(dir, 'tray-22@2x.png'));
     if (!hq.isEmpty()) img.addRepresentation({ scaleFactor: 2, buffer: hq.toPNG() });
   } catch { /* 高清版缺失不影响常规 DPI */ }
+  // macOS 菜单栏图标按模板渲染（随浅色/深色模式反色），彩色图标在深色栏里会糊成一团
+  if (process.platform === 'darwin' && typeof img.setTemplateImage === 'function') {
+    img.setTemplateImage(true);
+  }
   return img;
 }
 
@@ -262,11 +270,12 @@ function createTray() {
     openMainFromTray();
   });
 
-  // Linux 上该事件不派发（官方标注仅 macOS / Windows），右键菜单由宿主负责。
+  // Linux 上该事件通常不派发（官方标注仅 macOS / Windows），右键菜单由宿主负责。
   // 万一派发，屏蔽随后补发的 click，避免右键又拉出主界面。
+  // macOS / Windows 不屏蔽：右键菜单由 Electron 直接弹出，之后正常的左键不能被吞掉。
   tray.on('right-click', () => {
     logTrayEvent('right-click');
-    suppressClickUntil = Date.now() + 600;
+    if (process.platform === 'linux') suppressClickUntil = Date.now() + 600;
   });
   return true;
 }
