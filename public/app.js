@@ -2145,7 +2145,7 @@ function renderSkins() {
     name.textContent = s.name + (s.id === current ? '（使用中）' : '');
     const sub = document.createElement('div');
     sub.className = 'skin-sub';
-    sub.textContent = [s.author, s.version, s.builtin ? '内置' : ''].filter(Boolean).join(' · ');
+    sub.textContent = [s.author, s.version, s.builtin ? '内置' : '', s.desc].filter(Boolean).join(' · ');
     meta.append(name, sub);
     const act = document.createElement('div');
     act.className = 'skin-act';

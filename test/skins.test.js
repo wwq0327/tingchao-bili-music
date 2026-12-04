@@ -20,6 +20,9 @@ test('合法清单通过校验，并只保留声明的字段', () => {
   assert.equal(c.manifest.name, '我的皮肤');
   assert.deepEqual(c.manifest.tokens, { bg: '#f3ecdd', accent: '#b5432f', radius: '8px' });
   assert.equal('extra' in c.manifest, false);
+  assert.equal(c.manifest.description, undefined);
+  assert.equal(skins.validateManifest(good({ description: '一句话说明' })).manifest.description, '一句话说明');
+  assert.match(errorsOf({ ...good(), description: 'x'.repeat(121) }).join('|'), /description/);
 });
 
 test('format、版本、id、名称不合规时逐项报错', () => {

@@ -17,6 +17,8 @@ export interface SkinManifest {
   id: string;
   name: string;
   author?: string;
+  /** 一句话说明，显示在设置页 */
+  description?: string;
   version: string;
   minAppVersion?: string;
   tokens: Record<string, string>;
@@ -95,6 +97,7 @@ export function validateManifest(input: unknown): ManifestCheck {
   const version = typeof m.version === 'string' ? m.version : '';
   if (!VERSION_TEXT.test(version)) errors.push('version 必须是版本号，如 1.0.0');
   if (m.author !== undefined && (typeof m.author !== 'string' || m.author.length > 40)) errors.push('author 最多 40 个字符');
+  if (m.description !== undefined && (typeof m.description !== 'string' || m.description.length > 120)) errors.push('description 最多 120 个字符');
   if (m.minAppVersion !== undefined && (typeof m.minAppVersion !== 'string' || !VERSION_TEXT.test(m.minAppVersion))) {
     errors.push('minAppVersion 必须是版本号，如 2.3.0');
   }
@@ -127,6 +130,7 @@ export function validateManifest(input: unknown): ManifestCheck {
       name,
       version,
       ...(typeof m.author === 'string' && m.author ? { author: m.author } : {}),
+      ...(typeof m.description === 'string' && m.description.trim() ? { description: m.description.trim() } : {}),
       ...(typeof m.minAppVersion === 'string' ? { minAppVersion: m.minAppVersion } : {}),
       tokens,
     },

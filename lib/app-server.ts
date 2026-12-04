@@ -187,6 +187,8 @@ export function createAppServer(options: AppServerOptions): http.Server {
     hasStyle: boolean; hasPreview: boolean;
     /** 清单里的底色与强调色，没有预览图时用来拼色块 */
     bg: string; accent: string;
+    /** 一句话说明，没有则为空 */
+    desc: string;
   }
 
   const DEFAULT_SKIN = { bg: '#f4f6fa', accent: '#1d5fa6' };
@@ -199,12 +201,13 @@ export function createAppServer(options: AppServerOptions): http.Server {
       const has = (f: string) => fs.existsSync(path.join(dir, f));
       return { id, name: check.manifest.name, version: check.manifest.version, author: check.manifest.author || '',
         builtin, hasStyle: has('style.css'), hasPreview: has('preview.png'),
-        bg: check.manifest.tokens.bg || DEFAULT_SKIN.bg, accent: check.manifest.tokens.accent || DEFAULT_SKIN.accent };
+        bg: check.manifest.tokens.bg || DEFAULT_SKIN.bg, accent: check.manifest.tokens.accent || DEFAULT_SKIN.accent,
+        desc: check.manifest.description || '' };
     } catch { return null; }
   }
 
   function listSkinEntries(): SkinEntry[] {
-    const out: SkinEntry[] = [{ id: 'default', name: '听潮（默认）', version: '', author: '', builtin: true, hasStyle: false, hasPreview: true, ...DEFAULT_SKIN }];
+    const out: SkinEntry[] = [{ id: 'default', name: '听潮（默认）', version: '', author: '', builtin: true, hasStyle: false, hasPreview: true, ...DEFAULT_SKIN, desc: '' }];
     const seen = new Set(['default']);
     for (const [base, builtin] of [[builtinSkinDir(''), true], [path.join(dataDir(), 'skins'), false]] as [string, boolean][]) {
       let names: string[] = [];

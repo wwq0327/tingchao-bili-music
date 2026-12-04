@@ -97,6 +97,7 @@ declare global {
     hasPreview: boolean;
     bg: string;
     accent: string;
+    desc: string;
   }
 
   // 播放统计。独立一张表而不是塞进 history：history 有 500 条上限会淘汰老条目，
