@@ -54,6 +54,8 @@ npm run dist:mac     # dmg
 
 Linux 上更稳的做法是用脚本打包：`scripts/pack-linux.sh`（`dir` 只出目录，不带参数出 AppImage + deb）。它会跳过 electron-builder 下载 Electron 的那一步，改用 `node_modules/electron/dist` 或缓存 zip 解压出的本地副本，通过 `-c.electronDist` 指过去——网络受限时 `npm run pack` 会卡在 `downloaded label=electron progress=100%` 后不动。Windows 安装包需要在 Windows 上打（Linux 交叉打包需要 wine）。
 
+打好的 deb 可以用 `scripts/install-user.sh` 装进用户目录（`~/.local/opt/tingchao-<版本>/`，加 `~/.local/bin/tingchao` 软链与桌面启动器），不需要 root；`sudo` 不可用的机器就用它。
+
 ### Linux 桌面入口（仅 Linux 需要）
 
 macOS/Windows 直接 `npm start` 即可，不需要这一步。
