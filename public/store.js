@@ -598,8 +598,13 @@ const Store = {
   // mode: 'replace' 整体覆盖（默认）；'merge' 与本机数据合并，只并入业务数据。
   // 返回 { ok, dropped }：dropped 是因 bvid 格式不合法被丢弃的条目数，界面要如实告诉用户。
   importData(json, mode = 'replace') {
-    const parsed = migrate(JSON.parse(json));
-    if (!parsed.albums || !Array.isArray(parsed.albums)) throw new Error('文件格式不正确');
+    const raw = JSON.parse(json);
+    // 先验原始结构再迁移：migrate() 会用默认值把 albums 补齐，
+    // 补完再校验就永远不成立——导入一份不是听潮备份的 JSON（例如 {}）会把本地数据清空。
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.albums)) {
+      throw new Error('文件格式不正确');
+    }
+    const parsed = migrate(raw);
     const dropped = sanitizeDb(parsed);
     const base = db || defaultDB();
     if (mode === 'merge') {

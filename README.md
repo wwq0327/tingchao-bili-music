@@ -31,12 +31,13 @@ npm install --registry=https://registry.npmmirror.com
 ```bash
 npm run web        # 纯网页版，不带窗口外壳：http://127.0.0.1:3100
 npm run verify     # 5 个真实视频样本，打印实测码率与可用音质档位
+npm test           # 单元测试（node:test，不打网络）：缓存、存储、接口纯函数、推荐算法、数据层、离线路由
 npm run build      # 强制重新编译 TypeScript 到 dist/
 npm run typecheck  # 类型检查：Node 侧 strict + 前端 strictNullChecks，不产出文件
 bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 ```
 
-`web` 与 `verify` 会先按需编译，再运行 `dist/` 下的产物。
+`web`、`verify` 与 `test` 会先按需编译，再运行 `dist/` 下的产物。CI（`.github/workflows/ci.yml`）在 push / PR 时跑 typecheck、build、`node --check` 与单元测试；需要真实上游的验证（音轨、登录态推荐、渲染层）不在 CI 里。
 
 ### 打包（electron-builder）
 
@@ -73,16 +74,17 @@ bash scripts/install-desktop.sh
 
 | 功能 | 说明 |
 |---|---|
-| 发现 | 14 个分类（风格 10 + 场景 4），信息流滚动到底自动加载；被风控时自动降级并显示横幅 |
-| 推荐歌单 | 分类下的 B 站合集，整单连播；长视频拼盘单独打「拼盘」标签排在后面 |
-| 歌单详情 | 头图、集数、总时长、播放全部、收藏；多 P 拼盘按分 P 展开，单 P 拼盘用 UP 主分段当曲目 |
+| 发现 | 14 个分类（风格 10 + 场景 4），信息流滚动到底自动加载；单曲可按「猜你喜欢 / 综合 / 最新 / 最多播放」排序；被风控时自动降级并显示横幅 |
+| 个性化推荐 | 按本机播放统计（次数、听时长、完播、跳过）算出口味画像，从「听过的内容的相似推荐」与「常听 UP 主的投稿」取候选并打分；每张卡片显示推荐理由。行为数据不足时自动回落分类搜索并提示 |
+| 推荐歌单 | 优先用个性化候选，冷启动与兜底走分类关键词搜索；分真合集（N 集）、分 P 歌单（N 首）、单 P 拼盘（单独打「拼盘」标签，最多 2 个，排在后面） |
+| 歌单详情 | 头图、曲目数、总时长、播放全部、收藏；分 P 按分 P 展开，单 P 拼盘用 UP 主分段当曲目 |
 | 搜索 | 单曲 / 歌单，支持综合 / 最新 / 最多播放 / 最多收藏；粘贴 BV 号直接解析 |
 | 直接播放 | 取视频独立音轨播放，播放条显示实测码率 |
 | 收藏与喜欢 | 自定义歌单、收藏合集快照、我喜欢的、最近播放（最多 500 条） |
-| 音质 | 最高可用 / 标准 / 节省流量，记住选择；30232 实测码率偏低，不作候选 |
+| 音质 | 最高可用 / 标准 / 节省流量，记住选择；30232 实测码率偏低，不作固定档候选 |
 | 播放控制 | 上下曲、进度拖动（分段刻度）、音量、静音、列表/单曲/不循环、快捷键、系统媒体键 |
 | 失败处理 | 已删除、充电专属、无音轨自动跳过并标记，连续 3 首不可用即停止；风控与网络问题原地提示 |
-| 数据备份 | 设置里导出 / 导入 JSON（schema v2，旧备份自动迁移），**导出不含登录凭证** |
+| 数据备份 | 设置里导出 / 导入 JSON（schema v3，旧备份自动迁移），**导出不含登录凭证** |
 | B 站登录 | 设置里扫码登录，手机 B 站 App 确认即可；也支持手填 `SESSDATA` |
 | 托盘常驻 | 关闭窗口隐藏到托盘并保留播放；右键原生菜单遥控播放（见下） |
 
@@ -105,10 +107,11 @@ bash scripts/install-desktop.sh
 | 项 | 位置 / 规则 |
 |---|---|
 | 数据目录 | Linux：`~/.config/tingchao-bili-music/`；macOS：`~/Library/Application Support/tingchao-bili-music/`；Windows：`%APPDATA%\tingchao-bili-music\`（设置页「数据位置」显示实际路径） |
-| 业务数据 | `library.json`：歌单、喜欢、历史、统计、非敏感设置 |
+| 业务数据 | `library.json`：歌单、喜欢、历史、播放统计、负反馈、非敏感设置 |
 | 登录凭证 | `credentials.json`：`SESSDATA` 与用户资料快照，独立成文件 |
 | 文件权限 | 目录 `0700`、文件 `0600`；写入走临时文件 + `fsync` + 原子 `rename` |
 | 凭证传输 | 只通过 `X-Bili-Cookie` 请求头给本地服务，不出现在 URL、日志、导出备份里 |
+| 口味画像 | 只在本机内存里计算（`lib/taste.ts`），不落盘、不上传；导出文件含原始播放统计，不含任何画像结果 |
 | 网页版 | 无 Electron 桥时退回 `localStorage`；桌面版首次启动会自动迁移当前 origin 的旧数据 |
 
 早期版本把数据存在 `localStorage`，而内嵌服务端口每次启动随机、origin 随之变化，导致「每次启动都是空库」。V6 起改为文件存储，与页面地址解耦。
@@ -122,12 +125,15 @@ bash scripts/install-desktop.sh
 | `electron-main.ts` | 主进程：内嵌服务、窗口生命周期、托盘与原生菜单、存储 IPC、单实例锁 |
 | `preload.ts` | 唯一的渲染进程桥，暴露最小化 `window.tingchao` API |
 | `server.ts` | 纯网页版独立入口 |
-| `lib/app-server.ts` | 路由、静态文件、搜索分页、音轨与图片代理 |
-| `lib/bili.ts` | B 站接口：WBI 签名、设备指纹、风控重试、音质档位、结构化错误 |
+| `lib/app-server.ts` | 路由、静态文件、搜索分页、音轨与图片代理（个性化推荐只做 HTTP 适配） |
+| `lib/taste.ts` | **推荐算法唯一实现**：信号清洗、口味画像、打分排序、歌单三类判定；导出 `recommend()` 供其他程序直接调用，可调参数集中在顶部 `TUNING` |
+| `lib/bili.ts` | B 站接口：WBI 签名、设备指纹、风控重试、音质档位、结构化错误、相关推荐与 UP 主投稿 |
 | `lib/paths.ts` | 项目根解析：源码态与 `dist/` 产物态都能定位 `public/`、`device.json` |
-| `lib/categories.ts` / `cache.ts` / `login.ts` / `store-file.ts` | 分类关键词、进程内 TTL 缓存、扫码登录、文件存储 |
+| `lib/categories.ts` / `cache.ts` / `cover-cache.ts` / `login.ts` / `store-file.ts` | 分类关键词、进程内 TTL 缓存、封面磁盘缓存、扫码登录、文件存储 |
 | `public/` | 页面、样式、播放器逻辑、数据层、图标、vendored 二维码库（保持原生 JS + JSDoc） |
 | `scripts/` | 启动器 `start.js`、增量构建 `build.js`、托盘图标生成、Linux 桌面入口安装 |
+| `test/` | `node:test` 单元测试，不打网络：缓存、文件存储、B 站接口纯函数、推荐算法、前端数据层、内嵌服务离线路由 |
+| `.github/workflows/ci.yml` | push / PR 跑 typecheck、build、`node --check`、单元测试 |
 | `types/` / `tsconfig.json` / `tsconfig.web.json` | 共享类型声明、Node 侧 strict 构建配置、前端严格空值检查配置 |
 | `dist/` | `tsc` 产物，被 git 忽略；由 `npm start` 自动生成 |
 | `verify.ts` | 音轨可用性自检 |
@@ -142,8 +148,9 @@ bash scripts/install-desktop.sh
 - 依赖 B 站非公开接口，平台改版后需更新签名与参数。
 - 无独立音轨的稿件、已删除或充电专属内容会自动跳过；超长拼盘无法拆成单曲；章节依赖 UP 主设置分段，不保证存在。
 - 音轨地址有时效，播放前现取，加载失败自动重取一次；不缓存音轨文件。
+- 个性化推荐需要本机行为数据：升级后老数据只反推出「播过」，**要实际听满 8 首（每首 ≥ 30 秒）才会从冷启动切到个性化**；「常听 UP 主」那一路需要登录，未登录时只用相关推荐。
 - Linux 托盘依赖桌面环境的 SNI/AppIndicator 支持；托盘不可用时降级为「关闭窗口即退出」。Linux 启动参数中的 `--no-sandbox` 是兼容参数，普通桌面建议评估后移除；macOS/Windows 不会使用这些 Linux 专属参数。托盘图标在 macOS 以模板图渲染（随深浅色反色），Linux/Windows 用彩色图。
-- 尚未验证：大会员扫码与 Hi-Res 音质、隐藏后连续播放 10 分钟长测；随机播放 / 定时关闭 / 歌词三项为计划内未实现。详见 `docs/待处理事项.md`。
+- 尚未验证：大会员扫码与 Hi-Res 音质、隐藏后连续播放 10 分钟长测、Windows / macOS 真机、`npm run pack` / `dist` 产物；随机播放 / 定时关闭 / 歌词三项为计划内未实现。详见 `docs/待处理事项.md`。
 
 ## 文档索引
 
@@ -155,7 +162,9 @@ bash scripts/install-desktop.sh
 | `docs/开发方案-V6-托盘定位与数据持久化.md` | 历史方案（数据持久化部分仍有效） |
 | `docs/变更说明-托盘交互修复-2026-12-02.md` | 托盘问题四轮排查、D-Bus 实证、Tauri 2 与 WorkBuddy 对照 |
 | `docs/审计报告-2026-12-02.md` | 15 项问题审计与修复清单 |
-| `docs/待处理事项.md` | 待真机验证项与 P1 功能 |
+| `docs/审计报告-2026-12-04.md` | 第二次全量审计：4 项 P0、7 项 P1、9 项 P2、6 项 P3、功能与工程化建议 |
+| `docs/开发方案-个性化推荐-2026-12-04.md` | 推荐算法设计、接口实测结论、歌单三类判定与实施记录 |
+| `docs/待处理事项.md` | 待真机验证项、计划内功能与选型 |
 
 界面预览截图中的封面、标题与 UP 主名称归原权利人所有，仅用于说明界面。扫码登录那张预览图已做二维码脱敏处理。
 
