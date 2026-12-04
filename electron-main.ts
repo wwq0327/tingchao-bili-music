@@ -273,6 +273,7 @@ function buildContextMenu(): Electron.Menu {
     { label: '下一首', click: menuRun('next') },
     { type: 'separator' },
     { label: `循环：${loopLabel}`, click: menuRun('loop') },
+    { label: s.shuffle ? '随机播放：开' : '随机播放：关', click: menuRun('shuffle') },
     { label: muted ? '取消静音' : '静音', click: menuRun('mute') },
     {
       label: `音量：${vol}%`,
@@ -295,7 +296,7 @@ function buildContextMenu(): Electron.Menu {
 
 // 只有影响菜单文案的字段变化才重建；播放进度每秒上报不会触发。
 function menuSignature(s: Partial<TrayState>): string {
-  return [s.playing, s.muted, s.loop, Math.round((Number(s.volume) || 0) * 100), s.title, s.author].join('|');
+  return [s.playing, s.muted, s.loop, Boolean(s.shuffle), Math.round((Number(s.volume) || 0) * 100), s.title, s.author].join('|');
 }
 
 function refreshContextMenu(force?: boolean): void {
@@ -411,6 +412,7 @@ function sanitizeState(payload: unknown): TrayState {
     muted: Boolean(s.muted),
     quality: ['auto', 'standard', 'low'].includes(s.quality) ? s.quality : 'auto',
     loop: ['list', 'single', 'none'].includes(s.loop) ? s.loop : 'list',
+    shuffle: Boolean(s.shuffle),
     queueLength: Math.max(0, Math.floor(num(s.queueLength))),
     view: str(s.view, 20),
   };

@@ -21,8 +21,8 @@ function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tingchao-store-'));
 }
 
-test('SCHEMA_VERSION 已是 3', () => {
-  assert.equal(SCHEMA_VERSION, 3);
+test('SCHEMA_VERSION 已是 4', () => {
+  assert.equal(SCHEMA_VERSION, 4);
 });
 
 test('没有 library.json 时返回 fromFile=false', () => {
@@ -43,6 +43,7 @@ test('读 v2 文件：版本号原样保留，容器补齐', () => {
   assert.equal(typeof db.playStats, 'object');
   assert.ok(Array.isArray(db.disliked));
   assert.equal(db.settings.feedOrder, 'foryou');
+  assert.equal(db.settings.shuffle, false, '老文件没有随机播放设置，补成关闭');
   assert.equal(db.history.length, 1, '历史数据不丢');
 });
 

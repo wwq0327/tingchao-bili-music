@@ -34,6 +34,7 @@ declare global {
     muted: boolean;
     quality: 'auto' | 'standard' | 'low';
     loop: 'list' | 'single' | 'none';
+    shuffle?: boolean;
     queueLength: number;
     view: string;
   }
@@ -75,6 +76,8 @@ declare global {
     loginUser: { [key: string]: unknown } | null;
     /** 发现页单曲排序：foryou=猜你喜欢 / totalrank / pubdate / click。 */
     feedOrder: string;
+    /** 随机播放：入队时把当前曲之后的顺序打乱。 */
+    shuffle?: boolean;
   }
 
   // 播放统计。独立一张表而不是塞进 history：history 有 500 条上限会淘汰老条目，
@@ -230,6 +233,9 @@ declare global {
     queueContext: QueueContext | null;
     /** 用户手动增删过当前队列后置真：滚动续页不再往队列里自动追加。 */
     queueTrimmed?: boolean;
+    shuffle: boolean;
+    /** 这一队曲目入队时的原始顺序，关掉随机播放时按它还原。 */
+    queueSource?: PlayerTrack[];
     index: number;
     current: PlayerTrack | null;
     chapters: ChapterMark[];

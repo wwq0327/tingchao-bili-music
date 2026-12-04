@@ -453,6 +453,7 @@ body:not(.electron) .win-controls { display: none; }
 }
 .mode-btn .ic { width: 15px; height: 15px; }
 .mode-btn:hover { color: var(--blue); background: var(--blue-soft); }
+.mode-btn.on { color: var(--blue); background: var(--blue-soft); }
 .volume { width: 84px; accent-color: var(--blue); cursor: pointer; height: 4px; }
 
 /* ---------- 弹窗 ---------- */

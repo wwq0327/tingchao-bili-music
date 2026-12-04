@@ -165,6 +165,9 @@ const state = {
   albumId: 'default',
   queue: [],
   queueContext: null,
+  queueTrimmed: false,
+  shuffle: Boolean(Store.getSetting('shuffle')),
+  queueSource: [],
   index: -1,
   current: null,
   chapters: [],
@@ -1038,6 +1041,7 @@ function stopPlayback() {
   if (state.current && state.current.bvid) settleLeaving('');
   stopAudio();
   state.queue = [];
+  state.queueSource = [];
   state.queueContext = null;
   state.index = -1;
   state.current = null;
@@ -1113,9 +1117,29 @@ $('queueList').addEventListener('click', (e) => {
   if (row) playIndex(Number(row.dataset.i));
 });
 
+/** Fisher–Yates 洗牌，返回新数组。 */
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * 随机播放不打乱「从哪一首开始」：点的那一首照常先播，它后面的顺序打乱。
+ * 这样比每次随机抽一首好——一遍之内不重复，上一首也仍然可用。
+ */
+function orderForPlayback(list, index) {
+  if (!state.shuffle || list.length < 3) return [...list];
+  return [...list.slice(0, index + 1), ...shuffled(list.slice(index + 1))];
+}
+
 function playFrom(list, index, ctx) {
   if (!list || index < 0 || index >= list.length) return;
-  state.queue = [...list];
+  state.queueSource = [...list];
+  state.queue = orderForPlayback(list, index);
   state.queueContext = ctx;
   state.queueTrimmed = false;
   state.skipCount = 0;
@@ -1361,6 +1385,7 @@ function collectTrayState() {
     muted: audio.muted,
     quality: Store.getSetting('quality') || 'auto',
     loop: /** @type {TrayState['loop']} */ (state.loop),
+    shuffle: state.shuffle,
     queueLength: state.queue.length,
     view: state.view,
   };
@@ -1391,7 +1416,6 @@ function reportTrayTime() {
 const TODO_MESSAGES = {
   lyric: '歌词功能将在后续版本提供',
   timer: '定时关闭将在后续版本提供',
-  shuffle: '随机播放将在后续版本提供',
 };
 
 // 托盘命令（系统原生菜单 / 主进程转发）：白名单分发到现有函数。网页版没有 bridge，整段不生效。
@@ -1413,6 +1437,7 @@ if (isElectron && bridge && bridge.onTrayCommand) {
       }
       case 'mute': toggleMute(); break;
       case 'loop': cycleLoop(); break;
+      case 'shuffle': toggleShuffle(); break;
       case 'openView':
         if (cmd.value === 'liked' || cmd.value === 'discover') showView(cmd.value);
         break;
@@ -1640,6 +1665,38 @@ function toggleMute() {
   $('muteBtn').classList.toggle('on', audio.muted);
 }
 $('muteBtn').addEventListener('click', toggleMute);
+function applyShuffle() {
+  $('shuffleBtn').classList.toggle('on', state.shuffle);
+  $('shuffleBtn').setAttribute('aria-pressed', state.shuffle ? 'true' : 'false');
+  $('shuffleBtn').title = `随机播放：${state.shuffle ? '开' : '关'}（点击切换）`;
+}
+
+/** 开关随机播放时只调整「还没播的那一段」，已经播过的和正在播的保持原位。 */
+function toggleShuffle() {
+  state.shuffle = !state.shuffle;
+  Store.setSetting('shuffle', state.shuffle);
+  const cur = state.index;
+  if (cur >= 0 && state.queue.length > 2) {
+    const head = state.queue.slice(0, cur + 1);
+    const rest = state.queue.slice(cur + 1);
+    if (state.shuffle) {
+      state.queue = [...head, ...shuffled(rest)];
+    } else {
+      // 按入队时的原始顺序还原；中途被移走或后加进来的曲目排在后面，保持相对顺序
+      const source = state.queueSource || [];
+      state.queue = [...head, ...rest
+        .map((t, i) => ({ t, i, rank: source.findIndex((s) => s.bvid === t.bvid) }))
+        .sort((a, b) => (a.rank + 1 || rest.length) - (b.rank + 1 || rest.length) || a.i - b.i)
+        .map((x) => x.t)];
+    }
+  }
+  applyShuffle();
+  if (!$('queueModal').classList.contains('hidden')) renderQueue();
+  toast(state.shuffle ? '随机播放已开启' : '随机播放已关闭');
+  reportTraySoon();
+}
+$('shuffleBtn').addEventListener('click', toggleShuffle);
+
 function cycleLoop() {
   const next = state.loop === 'list' ? 'single' : state.loop === 'single' ? 'none' : 'list';
   state.loop = next;
@@ -2154,6 +2211,7 @@ if (isElectron && bridge) {
 $('quality').value = Store.getSetting('quality') || 'auto';
 $('feedOrder').value = Store.getSetting('feedOrder') || 'foryou';
 applyLoop();
+applyShuffle();
 const vol = Store.getSetting('volume');
 audio.volume = typeof vol === 'number' ? vol : 0.8;
 $('volume').value = Math.round(audio.volume * 100);
