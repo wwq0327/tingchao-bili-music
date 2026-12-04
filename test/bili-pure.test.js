@@ -61,18 +61,24 @@ test('pickAudio 按档位选择并正确降级', () => {
   assert.equal(bili.pickAudio(null, 'auto'), null);
 });
 
-test('30232 只在 standard / low 固定档里不作候选；auto 仍按 rank 取它', () => {
+test('最高可用按实测 bandwidth 择优：30280 缺失时跳过码率更低的 30232', () => {
   const tiers = bili.QUALITY_TIERS.map((t) => t.id);
-  assert.ok(tiers.includes(30232), '档位表里保留它');
+  assert.ok(tiers.includes(30232), '档位表里保留它，用于展示');
   const stream = (id, bandwidth) => ({ id, baseUrl: `https://x/${id}`, bandwidth });
+  // 30232 的 rank(2) 高于 30216(1)，但实测码率更低（63k < 66k）。
   const info = { dash: { audio: [stream(30216, 66000), stream(30232, 63000)] } };
 
-  // 如实记录当前行为：auto 按 rank 取最高可用档，而 30232 的 rank(2) 高于 30216(1)，
-  // 所以 30280 缺失时 auto 会选 30232——尽管实测码率它更低（63k < 66k）。
-  // 这与 lib/bili.ts 注释「不作主动候选」的口径不完全一致，是否改成按实测码率择优待定。
-  assert.equal(bili.pickAudio(info, 'auto').id, 30232);
-  assert.equal(bili.pickAudio(info, 'standard').id, 30232, 'standard 固定 30280 缺失时退到最高可用');
+  assert.equal(bili.pickAudio(info, 'auto').id, 30216, 'auto 取码率更高的 30216');
+  assert.equal(bili.pickAudio(info, 'standard').id, 30216, 'standard 固定 30280 缺失时同样退到码率最高的');
   assert.equal(bili.pickAudio(info, 'low').id, 30216, 'low 固定 30216');
+
+  // bandwidth 相同或缺失时才按 rank 定先后
+  const tied = { dash: { audio: [stream(30216, 0), stream(30232, 0), stream(30280, 0)] } };
+  assert.equal(bili.pickAudio(tied, 'auto').id, 30280);
+
+  // 排序只影响选哪条，不改「可用档位」的展示顺序
+  const full = { dash: { audio: [stream(30232, 63000), stream(30280, 192000), stream(30216, 66000)] } };
+  assert.deepEqual(bili.pickAudio(full, 'auto').available.map((q) => q.id), [30280, 30232, 30216]);
 });
 
 test('classifyCode 把业务码翻译成 skip / retry', () => {

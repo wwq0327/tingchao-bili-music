@@ -27,8 +27,9 @@ export interface QualityTier {
   note: string;
 }
 
-// 音质档位。id 是 B 站的音频流编号，rank 只决定「最高可用」的顺序。
-// 标称码率不可信：实测 30232（标称 132k）只有 63k，低于 30216 的 66k，所以它不作主动候选。
+// 音质档位。id 是 B 站的音频流编号，rank 只用于固定档缺失时的并列兜底与「可用档位」的展示顺序。
+// 档位顺序不等于音质高低：实测 30232（标称 132k）只有 63k，低于 30216 的 66k。
+// 所以「最高可用」一律按接口返回的 bandwidth 择优，不按 rank。
 const QUALITY_TIERS: QualityTier[] = [
   { id: 30216, label: '64k', rank: 1, note: '流畅' },
   { id: 30232, label: '132k', rank: 2, note: '标准' },
@@ -522,6 +523,7 @@ export function qualityInfo(audio: AudioStream): QualityInfo {
 
 // mode: auto=最高可用 / standard=固定 30280 / low=固定 30216。
 // 固定档缺失时退到码率相邻的档：standard 退到最高，low 退到最低。
+// 「最高」按实测 bandwidth 排序，bandwidth 相同或缺失时才按 rank。
 export function pickAudio(playInfo: PlayInfo | null | undefined, mode: QualityMode = 'auto'): AudioSelection | null {
   const raw = playInfo?.dash?.audio || [];
   if (!raw.length) return null;
@@ -532,13 +534,14 @@ export function pickAudio(playInfo: PlayInfo | null | undefined, mode: QualityMo
   }
   const items = [...byId.values()].map((a) => ({ audio: a, q: qualityInfo(a) }));
   const byRankDesc = [...items].sort((x, y) => y.q.rank - x.q.rank || (y.audio.bandwidth || 0) - (x.audio.bandwidth || 0));
+  const byBwDesc = [...items].sort((x, y) => (y.audio.bandwidth || 0) - (x.audio.bandwidth || 0) || y.q.rank - x.q.rank);
   const byBwAsc = [...items].sort((x, y) => (x.audio.bandwidth || 0) - (y.audio.bandwidth || 0));
   const tier = (id: number) => items.find((x) => x.audio.id === id);
 
   let chosen;
   if (mode === 'low') chosen = tier(TIER_LOW) || byBwAsc[0];
-  else if (mode === 'standard') chosen = tier(TIER_STANDARD) || byRankDesc[0];
-  else chosen = byRankDesc[0];
+  else if (mode === 'standard') chosen = tier(TIER_STANDARD) || byBwDesc[0];
+  else chosen = byBwDesc[0];
 
   return {
     baseUrl: chosen.audio.baseUrl,
