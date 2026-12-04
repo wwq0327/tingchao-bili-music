@@ -1,9 +1,14 @@
 node_modules/
 device.json
 launch-status.json
+window-state.json
 .workbuddy/
 dist/
 *.tsbuildinfo
+
+# 封面磁盘缓存：npm run web 等未设 TINGCHAO_DATA_DIR 的场景会退回项目根，
+# 不忽略的话跑一次就在仓库里堆几十 MB
+cache/
 
 # electron-builder 产物：安装包体积大，且每次构建都会重写，不能进仓库
 release/

@@ -317,6 +317,7 @@ export function cookieTag(cookie: string | null | undefined): string {
 
 export interface Owner {
   name?: string;
+  mid?: number | string;
 }
 
 export interface PageRef {
@@ -408,7 +409,8 @@ export interface Chapter {
 }
 
 export interface SeasonResult {
-  kind: 'season' | 'compilation';
+  /** season=真合集 / pages=分 P 歌单 / compilation=单 P 长视频拼盘（靠章节切分）。 */
+  kind: 'season' | 'pages' | 'compilation';
   seedBvid: string;
   seasonId: string | number;
   title: string;
@@ -609,7 +611,8 @@ export async function searchVideos(options: SearchOptions): Promise<SearchResult
   });
 }
 
-// 歌单有两种：真合集（ugc_season）和拼盘（一个长视频）。
+// 歌单有三种：真合集（ugc_season）、分 P 歌单（一个视频多个分 P，每 P 一首歌）、
+// 单 P 长视频拼盘（只能靠 UP 主的章节切分）。
 // 先按合集拿；不是合集但时长够长，就按分 P 展开成「集数」，单 P 时附带章节。
 export async function getSeason(bvid: string, cookie = ''): Promise<SeasonResult | null> {
   return cache.wrap(`season:${bvid}:${cookieTag(cookie)}`, 30 * 60 * 1000, async () => {
@@ -648,16 +651,19 @@ export async function getSeason(bvid: string, cookie = ''): Promise<SeasonResult
     const pages: PageRef[] = Array.isArray(info.pages) && info.pages.length
       ? info.pages
       : [{ cid: info.cid, part: info.title, duration: info.duration }];
+    const multi = pages.length > 1;
     const episodes = pages.map((p) => ({
       bvid,
       cid: p.cid,
-      title: pages.length > 1 ? stripHtml(p.part || info.title) : stripHtml(info.title),
+      title: multi ? stripHtml(p.part || info.title) : stripHtml(info.title),
       pic: normalizePic(info.pic),
       duration: p.duration || info.page?.duration || info.duration || 0,
       author: info.owner?.name || '',
     }));
     return {
-      kind: 'compilation',
+      // 分 P 的每一 P 都有独立标题与时长，展开后就是标准歌单；只有单 P 才算「整段播放」的拼盘。
+      // seasonId 前缀保持 c: 不变——收藏歌单按它匹配，改前缀会让已收藏的歌单全部失配。
+      kind: multi ? 'pages' : 'compilation',
       seedBvid: bvid,
       seasonId: `c:${bvid}`,
       title: stripHtml(info.title),
@@ -666,7 +672,7 @@ export async function getSeason(bvid: string, cookie = ''): Promise<SeasonResult
       intro: String(info.desc || '').slice(0, 400),
       epCount: episodes.length,
       duration: info.duration || 0,
-      chapters: episodes.length === 1 ? await getChapters(bvid, episodes[0].cid, cookie) : [],
+      chapters: multi ? [] : await getChapters(bvid, episodes[0].cid, cookie),
       episodes,
     };
   });
@@ -684,6 +690,101 @@ export async function getChapters(bvid: string, cid: number | string, cookie = '
   } catch {
     return [];
   }
+}
+
+// ---------- 个性化候选源 ----------
+
+// 相关推荐：与某个视频内容相似的视频。实测（2026-12-04）匿名与登录都可用，
+// 每次 40 条左右且几乎全是音乐分区，带 season_id（>0 即真合集）、owner.mid、tname。
+// 同一 seed 连续两次结果不同——自带随机性，所以缓存只留 10 分钟，刷新才能换到新内容。
+export interface RelatedItem {
+  bvid: string;
+  title: string;
+  author: string;
+  mid: string;
+  pic: string;
+  duration: number;
+  views: number;
+  seasonId: number;
+  tname: string;
+  rcmdReason: string;
+}
+
+export function relatedCacheKey(bvid: string, cookie = ''): string {
+  return `related:${bvid}:${cookieTag(cookie)}`;
+}
+
+export async function getRelated(bvid: string, cookie = ''): Promise<RelatedItem[]> {
+  return cache.wrap(relatedCacheKey(bvid, cookie), 10 * 60 * 1000, async () => {
+    const url = `${API}/x/web-interface/archive/related?bvid=${encodeURIComponent(bvid)}`;
+    const json = await httpGetJson(url, { cookie }).catch((err: Error) => ({ code: -1, message: err.message }));
+    if (json.code !== 0) {
+      const cls: Classified = json.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(json.code);
+      throw new BiliError(`获取相关推荐失败（${json.code}）：${formatError(json)}`, cls);
+    }
+    // data 是数组，但偶尔会被序列化成以数字为键的对象，两种都收。
+    const raw: any[] = Array.isArray(json.data) ? json.data : Object.values(json.data || {});
+    return raw
+      .filter((x) => x && typeof x.bvid === 'string' && BVID_RE.test(x.bvid))
+      .map((x) => ({
+        bvid: x.bvid,
+        title: stripHtml(x.title),
+        author: x.owner?.name || '',
+        mid: x.owner?.mid ? String(x.owner.mid) : '',
+        pic: normalizePic(x.pic),
+        duration: parseDuration(x.duration),
+        views: x.stat?.view || 0,
+        seasonId: Number(x.season_id) || 0,
+        tname: String(x.tname || ''),
+        rcmdReason: String(x.rcmd_reason?.content || ''),
+      }));
+  });
+}
+
+// UP 主投稿。实测匿名请求稳定返回 -352 风控校验失败，**只有带 SESSDATA 才可用**，
+// 所以未登录直接返回空数组，不去白打一次上游。
+export interface SpaceVideo {
+  bvid: string;
+  title: string;
+  author: string;
+  mid: string;
+  pic: string;
+  duration: number;
+  views: number;
+  seasonId: number;
+  created: number;
+}
+
+export function spaceCacheKey(mid: string, cookie = ''): string {
+  return `space:${mid}:${cookieTag(cookie)}`;
+}
+
+export async function getSpaceVideos(mid: string, cookie = ''): Promise<SpaceVideo[]> {
+  if (!/SESSDATA/.test(cookie)) return [];
+  return cache.wrap(spaceCacheKey(mid, cookie), 30 * 60 * 1000, async () => {
+    const query = await signParams({ mid, ps: 30, pn: 1, order: 'pubdate' }, cookie);
+    const json = await httpGetJson(`${API}/x/space/wbi/arc/search?${query}`, { cookie })
+      .catch((err: Error) => ({ code: -1, message: err.message }));
+    if (json.code !== 0) {
+      const cls: Classified = json.code === -1 ? { code: 'NETWORK', kind: 'retry' } : classifyCode(json.code);
+      throw new BiliError(`获取 UP 主投稿失败（${json.code}）：${formatError(json)}`, cls);
+    }
+    const vlist: any[] = json.data?.list?.vlist || [];
+    return vlist
+      .filter((x) => x && typeof x.bvid === 'string' && BVID_RE.test(x.bvid))
+      .map((x) => ({
+        bvid: x.bvid,
+        title: stripHtml(x.title),
+        author: x.author || '',
+        mid: x.mid ? String(x.mid) : String(mid),
+        pic: normalizePic(x.pic),
+        // length 是 "214:39" 这种字符串，parseDuration 已能处理。
+        duration: parseDuration(x.length),
+        views: x.play || 0,
+        seasonId: Number(x.season_id) || 0,
+        created: Number(x.created) || 0,
+      }));
+  });
 }
 
 export interface RegionOptions {

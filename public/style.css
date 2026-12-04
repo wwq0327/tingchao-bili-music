@@ -196,6 +196,8 @@ body:not(.electron) .win-controls { display: none; }
 .section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
 .section-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
 .section-sub { font-size: 11px; color: var(--ink-faint); }
+/* 排序下拉靠右：section-head 是 baseline 对齐，select 需要自己贴住中线 */
+.section-head .select-sm { margin-left: auto; align-self: center; }
 
 /* 推荐歌单横排 */
 .playlist-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
@@ -264,6 +266,8 @@ body:not(.electron) .win-controls { display: none; }
   min-height: 36px;
 }
 .card-author { font-size: 11px; color: var(--ink-soft); margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 推荐理由：让「为什么推给你」在卡片上看得见 */
+.card-reason { font-size: 11px; color: var(--teal); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-meta { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
 .card-like {
   border: none; background: transparent; color: var(--ink-faint); padding: 0; width: 18px; height: 18px;

@@ -73,6 +73,25 @@ declare global {
     loop: string;
     cookie: string;
     loginUser: { [key: string]: unknown } | null;
+    /** 发现页单曲排序：foryou=猜你喜欢 / totalrank / pubdate / click。 */
+    feedOrder: string;
+  }
+
+  // 播放统计。独立一张表而不是塞进 history：history 有 500 条上限会淘汰老条目，
+  // 而「常听」需要长期累积。字段含义见 lib/taste.ts 的 PlayStatSignal。
+  interface PlayStat {
+    bvid: string;
+    cid: string | number;
+    title: string;
+    author: string;
+    mid: string;
+    duration: number;
+    playCount: number;
+    listenSec: number;
+    finishCount: number;
+    skipCount: number;
+    manualCount: number;
+    lastPlayedAt: number;
   }
 
   interface StoreAlbum {
@@ -88,6 +107,10 @@ declare global {
     liked: Track[];
     history: HistoryTrack[];
     savedPlaylists: SavedPlaylist[];
+    /** bvid → 播放统计。schema v3 新增。 */
+    playStats: { [bvid: string]: PlayStat };
+    /** 负反馈 bvid 列表。schema v3 新增。 */
+    disliked: string[];
     settings: StoreSettings;
   }
 
@@ -133,6 +156,10 @@ declare global {
     loading: boolean;
     source: string;
     category: string;
+    /** foryou=猜你喜欢 / totalrank / pubdate / click */
+    order?: string;
+    /** 列表头部是否注入了个性化候选。续页仍是搜索结果，所以不能靠 source 判断。 */
+    personalized?: boolean;
     gen?: number;
     failed?: boolean;
   }

@@ -81,8 +81,7 @@ function toast(msg, error = false, ms = 2600) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
-async function api(path, params = {}) {
-  const res = await fetch(`${path}?${qs(params)}`, { headers: apiHeaders() });
+async function unwrap(res) {
   let data = null;
   try { data = await res.json(); } catch { data = null; }
   if (!res.ok) {
@@ -93,6 +92,41 @@ async function api(path, params = {}) {
     throw err;
   }
   return data;
+}
+
+async function api(path, params = {}, signal) {
+  const res = await fetch(`${path}?${qs(params)}`, { headers: apiHeaders(), ...(signal ? { signal } : {}) });
+  return unwrap(res);
+}
+
+// 个性化推荐要把本机播放统计带过去，只能走 POST：信号可能有几十 KB，塞不进 URL。
+// 不接中止信号：它同时服务单曲列表与推荐歌单，被任一方中止都会连累另一方。
+async function apiPost(path, params = {}, body = {}) {
+  const res = await fetch(`${path}?${qs(params)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...apiHeaders() },
+    body: JSON.stringify(body),
+  });
+  return unwrap(res);
+}
+
+// 可中止的请求组：同一组里新请求会中止上一个。
+// 切分类、改关键词时在途请求继续跑只会白花带宽与上游配额——靠 gen/seq 丢弃结果还不够，
+// 得真的把请求停掉。登录轮询与 /api/track、/api/chapters 不走这里：前者不能被误杀，
+// 后两者请求短且已有 playSeq / seq 保护。
+const abortGroups = new Map();
+
+function nextSignal(group) {
+  const prev = abortGroups.get(group);
+  if (prev) prev.abort();
+  const ac = new AbortController();
+  abortGroups.set(group, ac);
+  return ac.signal;
+}
+
+// 被主动中止的请求不是失败，不能弹提示也不能显示错误态。
+function isAbort(err) {
+  return Boolean(err) && err.name === 'AbortError';
 }
 
 // 列表上限。无限滚动会一直累积数据与 DOM 节点，翻几十页后内存和滚动都会变差。
@@ -123,7 +157,7 @@ const state = {
   prevView: 'discover',
   category: 'huayu',
   categories: FALLBACK_CATEGORIES,
-  feed: { items: [], rendered: 0, page: 0, hasMore: true, loading: false, source: '', category: '' },
+  feed: { items: [], rendered: 0, page: 0, hasMore: true, loading: false, source: '', category: '', order: 'foryou' },
   playlists: { items: [], compilations: [], loading: false, category: '' },
   search: { keyword: '', type: 'video', order: 'totalrank', items: [], rendered: 0, page: 0, hasMore: false, loading: false, seq: 0, cooldown: 0 },
   playlist: null,
@@ -213,6 +247,7 @@ function trackCard(t, i, opts) {
     <div class="card-body">
       <div class="card-title">${escapeHtml(t.title)}</div>
       <div class="card-author">${escapeHtml(t.author || 'UP 主')}</div>
+      ${t.reason ? `<div class="card-reason" title="${escapeHtml(t.reason)}">${escapeHtml(t.reason)}</div>` : ''}
       <div class="card-meta">
         <button class="card-like${liked ? ' on' : ''}" data-like="${escapeHtml(t.bvid)}" title="喜欢">${icon('heart')}</button>
         ${removeBtn}
@@ -225,11 +260,13 @@ function trackCard(t, i, opts) {
 function playlistCard(pl) {
   const img = pl.cover ? `<img src="${escapeHtml(imgUrl(pl.cover))}" alt="" loading="lazy">` : '';
   const isComp = pl.kind === 'compilation';
+  const isPages = pl.kind === 'pages';
   const kind = isComp ? '<span class="pl-kind compilation">拼盘</span>' : '';
+  // 真合集叫「集」，分 P 歌单叫「首」，拼盘叫「段」——三者单位不同，别混。
   const meta = isComp
     ? `${pl.epCount > 1 ? `<b>${pl.epCount}</b> 段 · ` : ''}${fmtDuration(pl.duration)}`
-    : `<b>${pl.epCount}</b> 集 · ${escapeHtml(pl.author || '')}`;
-  return `<button class="pl-card${isComp ? ' compilation' : ''}" data-bvid="${escapeHtml(pl.bvid)}" data-kind="${isComp ? 'compilation' : 'season'}" title="${escapeHtml(pl.title)}">
+    : `<b>${pl.epCount}</b> ${isPages ? '首' : '集'} · ${escapeHtml(pl.author || '')}`;
+  return `<button class="pl-card${isComp ? ' compilation' : ''}" data-bvid="${escapeHtml(pl.bvid)}" data-kind="${escapeHtml(pl.kind || 'season')}" title="${escapeHtml(pl.title)}">
     <div class="pl-cover">${img}${icon('play')}${isComp && pl.duration ? `<span class="card-dur">${fmtDuration(pl.duration)}</span>` : ''}</div>
     <div class="pl-body">
       <div class="pl-title">${kind}${escapeHtml(pl.title)}</div>
@@ -303,12 +340,42 @@ function resetFeed() {
   const f = state.feed;
   // gen 用来作废在途请求：哨兵元素可能在重置前就触发了一次加载，结果回来后不能污染新状态。
   f.gen = (f.gen || 0) + 1;
+  f.order = Store.getSetting('feedOrder') || 'foryou';
   f.items = []; f.rendered = 0; f.page = 0; f.hasMore = true; f.loading = false; f.failed = false; f.source = ''; f.category = state.category;
+  // personalized 与 source 分开记：注入个性化候选后续页仍是搜索结果，source 会被覆盖成 search，
+  // 但「这一页头部是个性化」的事实不能丢。
+  f.personalized = false;
   $('feedTitle').textContent = currentCategory().name;
   $('degradedBanner').classList.add('hidden');
+  $('tasteBanner').classList.add('hidden');
   $('feedStatus').textContent = '';
   $('feedStatus').onclick = null; $('feedStatus').classList.remove('retry');
   renderSkeleton($('trackGrid'), 12);
+}
+
+// 「猜你喜欢」一次请求同时给单曲列表和推荐歌单用，两个区块各打一次上游是白花配额。
+// 60 秒内的重复调用直接复用；刷新按钮显式作废，服务端会连 related 缓存一起丢。
+/** @type {{ data: any, at: number, pending: Promise<any> | null }} */
+const forYou = { data: null, at: 0, pending: null };
+const FOR_YOU_TTL = 60 * 1000;
+
+async function fetchForYou({ refresh = false } = {}) {
+  if (refresh) { forYou.data = null; forYou.pending = null; }
+  if (forYou.data && Date.now() - forYou.at < FOR_YOU_TTL) return forYou.data;
+  if (forYou.pending) return forYou.pending;
+  forYou.pending = apiPost('/api/for-you', { limit: 24, playlistLimit: 8, ...(refresh ? { refresh: 1 } : {}) }, Store.signals())
+    .then((data) => {
+      // 冷启动结果不缓存：听够几首之后，下一次切分类就得能切到个性化，不能被 60 秒缓存卡住。
+      if (data && !data.cold) { forYou.data = data; forYou.at = Date.now(); }
+      return data;
+    })
+    .finally(() => { forYou.pending = null; });
+  return forYou.pending;
+}
+
+// 冷启动说明：行为数据不够时不做半吊子个性化，直接告诉用户为什么现在还是综合排序。
+function setTasteBanner(show) {
+  $('tasteBanner').classList.toggle('hidden', !show);
 }
 
 async function selectCategory(id, { force = false, refresh = false } = {}) {
@@ -319,7 +386,7 @@ async function selectCategory(id, { force = false, refresh = false } = {}) {
   showView('discover');
   resetFeed();
   await loadFeed(true, { refresh });
-  if (state.category === id) loadPlaylists();
+  if (state.category === id) loadPlaylists({ refresh });
 }
 
 async function loadFeed(first = false, { refresh = false } = {}) {
@@ -332,16 +399,41 @@ async function loadFeed(first = false, { refresh = false } = {}) {
   if (!first) $('feedStatus').textContent = '加载中...';
   const cat = state.category;
   try {
-    const data = await api('/api/feed', {
-      category: cat, page: f.page + 1, pageSize: 24, ...(refresh ? { refresh: 1 } : {}),
-    });
+    // 「猜你喜欢」只在第一页注入个性化候选，其余位置仍由分类搜索翻页填充：
+    // 搜索前排跟个人喜好相关性弱，重排它收益有限，把候选放到头部才是主要收益。
+    let data = null;
+    let personalized = false;
+    if (f.order === 'foryou' && f.page === 0 && f.items.length === 0) {
+      try {
+        const tasteData = await fetchForYou({ refresh });
+        if (gen !== f.gen || cat !== state.category) return;
+        const tracks = (tasteData && tasteData.tracks) || [];
+        if (tasteData && !tasteData.cold && tracks.length) {
+          data = { items: tracks, hasMore: true, source: 'foryou' };
+          personalized = true;
+        } else {
+          setTasteBanner(true);
+        }
+      } catch { /* 推荐层失败不算加载失败，回落分类搜索 */ }
+    }
+    if (!data) {
+      data = await api('/api/feed', {
+        category: cat,
+        page: f.page + 1,
+        pageSize: 24,
+        order: f.order === 'foryou' ? 'totalrank' : f.order,
+        ...(refresh ? { refresh: 1 } : {}),
+      }, nextSignal('feed'));
+    }
     if (gen !== f.gen || cat !== state.category) return;
     const fresh = (data.items || []).filter((t) => t && t.bvid && !f.items.some((x) => x.bvid === t.bvid));
     const room = Math.max(0, LIST_LIMIT - f.items.length);
     const accepted = fresh.slice(0, room);
     f.items.push(...accepted);
-    f.page = data.page || f.page + 1;
-    f.hasMore = Boolean(data.hasMore) && accepted.length > 0 && f.items.length < LIST_LIMIT;
+    // 个性化候选不占搜索页码：注入 24 条后，下一次续页仍从搜索第 1 页开始。
+    if (!personalized) f.page = data.page || f.page + 1;
+    if (personalized) f.personalized = true;
+    f.hasMore = personalized ? true : Boolean(data.hasMore) && accepted.length > 0 && f.items.length < LIST_LIMIT;
     f.source = data.source || '';
     const degraded = f.source === 'region';
     $('degradedBanner').classList.toggle('hidden', !degraded);
@@ -357,6 +449,7 @@ async function loadFeed(first = false, { refresh = false } = {}) {
         : (f.items.length ? '已经到底了' : ''));
     ensureFilled();
   } catch (err) {
+    if (isAbort(err)) return;
     if (gen !== f.gen || cat !== state.category) return;
     toast('加载失败：' + err.message, true);
     if (first) {
@@ -403,7 +496,7 @@ function ensureFilled() {
   if (s.top < c.bottom + 200) loadFeed(false);
 }
 
-async function loadPlaylists() {
+async function loadPlaylists({ refresh = false } = {}) {
   const p = state.playlists;
   const cat = state.category;
   if (p.loading && p.category === cat) return;
@@ -412,13 +505,28 @@ async function loadPlaylists() {
   $('playlistSection').classList.remove('hidden');
   $('playlistRow').innerHTML = Array.from({ length: 4 }, () => '<div class="skel skel-row"></div>').join('');
   try {
-    const data = await api('/api/playlists', { category: cat, limit: 8 });
+    // 有口味画像就用个性化候选；冷启动、请求失败或候选为空都回落关键词搜索。
+    let data = null;
+    try {
+      const tasteData = await fetchForYou({ refresh });
+      if (cat !== state.category) return;
+      const pl = tasteData && tasteData.playlists;
+      if (tasteData && !tasteData.cold && pl && ((pl.items || []).length || (pl.compilations || []).length)) {
+        data = pl;
+        $('playlistSub').textContent = '按你听过的内容与常听 UP 主挑选';
+      }
+    } catch { /* 回落关键词搜索 */ }
+    if (!data) {
+      data = await api('/api/playlists', { category: cat, limit: 8 }, nextSignal('playlists'));
+      $('playlistSub').textContent = '来自 B 站合集，整单连播';
+    }
     if (cat !== state.category) return;
     p.items = data.items || [];
     p.compilations = data.compilations || [];
     if (!p.items.length && !p.compilations.length) { $('playlistSection').classList.add('hidden'); return; }
     $('playlistRow').innerHTML = playlistCards(data);
-  } catch {
+  } catch (err) {
+    if (isAbort(err)) return;
     if (cat !== state.category) return;
     p.items = [];
     $('playlistSection').classList.add('hidden');
@@ -453,17 +561,18 @@ async function runSearch({ reset = true, manual = false } = {}) {
   else $('searchStatus').textContent = '加载中...';
 
   try {
+    const signal = nextSignal('search');
     const bvid = parseBvid(kw);
     if (bvid && reset) {
       const local = Store.searchInLibrary(kw);
       let remote = [];
-      try { remote = [{ ...await api('/api/resolve', { bvid }), bvid }]; } catch { /* 本地有就显示本地 */ }
+      try { remote = [{ ...await api('/api/resolve', { bvid }, signal), bvid }]; } catch { /* 本地有就显示本地 */ }
       if (seq !== s.seq) return;
       s.items = [...remote, ...local.filter((t) => t.bvid !== bvid)];
       s.hasMore = false;
       $('searchSub').textContent = '识别到 BV 号，已直接解析';
     } else if (s.type === 'playlist') {
-      const data = await api('/api/search', { keyword: kw, type: 'playlist', page: s.page + 1 });
+      const data = await api('/api/search', { keyword: kw, type: 'playlist', page: s.page + 1 }, signal);
       if (seq !== s.seq) return;
       const fresh = (data.items || []).filter((x) => x && x.bvid && !s.items.some((y) => y.bvid === x.bvid));
       const room = Math.max(0, LIST_LIMIT - s.items.length);
@@ -475,7 +584,7 @@ async function runSearch({ reset = true, manual = false } = {}) {
       s.page = data.page || s.page + 1;
       s.hasMore = Boolean(data.hasMore) && fresh.length > 0 && s.items.length < LIST_LIMIT;
     } else {
-      const data = await api('/api/search', { keyword: kw, type: 'video', page: s.page + 1, order: s.order });
+      const data = await api('/api/search', { keyword: kw, type: 'video', page: s.page + 1, order: s.order }, signal);
       if (seq !== s.seq) return;
       const fresh = (data.items || []).filter((t) => t && t.bvid && !s.items.some((y) => y.bvid === t.bvid));
       const room = Math.max(0, LIST_LIMIT - s.items.length);
@@ -487,6 +596,7 @@ async function runSearch({ reset = true, manual = false } = {}) {
     renderSearch(reset);
     $('searchStatus').textContent = s.items.length ? (s.hasMore ? '' : '没有更多了') : '';
   } catch (err) {
+    if (isAbort(err)) return;
     if (seq !== s.seq) return;
     s.hasMore = false;
     s.cooldown = Date.now() + 3000;
@@ -534,6 +644,9 @@ async function openPlaylist(bvid, { bypassCache = false } = {}) {
   // 序号被改后它不会复位 loading，搜索入口会一直卡在「加载中」。
   state.search.seq += 1;
   state.search.loading = false;
+  // 序号只是丢弃结果，搜索请求本身还在跑；点进歌单时顺手停掉。
+  const searchCtl = abortGroups.get('search');
+  if (searchCtl) searchCtl.abort();
   showView('playlist');
   $('playlistHero').innerHTML = '<div class="skel skel-hero-cover"></div><div class="skel skel-hero-main"></div>';
   $('playlistTracks').innerHTML = '';
@@ -544,8 +657,9 @@ async function openPlaylist(bvid, { bypassCache = false } = {}) {
   let season = state.playlistCache.get(bvid);
   if (!season) {
     try {
-      season = await api('/api/season', { bvid });
+      season = await api('/api/season', { bvid }, nextSignal('playlist'));
     } catch (err) {
+      if (isAbort(err)) return;
       if (state.playlist?.seedBvid !== bvid) return;
       state.playlistCache.delete(bvid);
       // 拉不到但有收藏快照：用快照撑住页面，不让用户看到一个报错页。
@@ -582,7 +696,7 @@ function renderPlaylistSnapshot(snap, err) {
     <div class="hero-body">
       <div class="hero-kicker">收藏快照 · 未能刷新</div>
       <h1 class="hero-title" title="${escapeHtml(snap.title)}">${escapeHtml(snap.title)}</h1>
-      <div class="hero-meta"><span>${escapeHtml(snap.author || '')}</span><span>${snap.epCount} ${snap.kind === 'compilation' ? '段' : '集'}</span>${date ? `<span>收藏于 ${date}</span>` : ''}</div>
+      <div class="hero-meta"><span>${escapeHtml(snap.author || '')}</span><span>${snap.epCount} ${snap.kind === 'pages' ? '首' : snap.kind === 'compilation' && snap.epCount > 1 ? '首' : snap.kind === 'compilation' ? '段' : '集'}</span>${date ? `<span>收藏于 ${date}</span>` : ''}</div>
       <div class="hero-intro">暂时无法从 B 站刷新集数，内容可能有变动。${escapeHtml(err.message)}</div>
       <div class="hero-actions">
         <button class="btn primary" id="retryPlaylistBtn">${icon('refresh')}重试刷新</button>
@@ -602,15 +716,18 @@ function renderPlaylistSnapshot(snap, err) {
 function renderPlaylistPage(season) {
   const eps = season.episodes || [];
   const isComp = season.kind === 'compilation';
+  const isPages = season.kind === 'pages';
   const multi = isComp && eps.length > 1;
   const total = eps.reduce((acc, e) => acc + (e.duration || 0), 0) || season.duration || 0;
   const chapters = season.chapters || [];
   const saved = Store.isPlaylistSaved(season.seasonId);
   const img = season.cover ? `<img src="${escapeHtml(imgUrl(season.cover))}" alt="">` : '';
-  const kicker = isComp ? `B 站拼盘 · ${multi ? '按分 P 连播' : '整段播放'}` : 'B 站合集 · 整单连播';
+  const kicker = isComp
+    ? `B 站拼盘 · ${multi ? '按分 P 连播' : '整段播放'}`
+    : isPages ? 'B 站分 P 歌单 · 整单连播' : 'B 站合集 · 整单连播';
   const meta = isComp
     ? `${multi ? `<span>${eps.length} 段</span>` : ''}${total ? `<span>时长 ${fmtDuration(total)}</span>` : ''}`
-    : `<span>${eps.length} 集</span>${total ? `<span>约 ${fmtDuration(total)}</span>` : ''}`;
+    : `<span>${eps.length} ${isPages ? '首' : '集'}</span>${total ? `<span>约 ${fmtDuration(total)}</span>` : ''}`;
   $('playlistHero').innerHTML = `
     <div class="hero-cover">${img}${icon('play')}</div>
     <div class="hero-body">
@@ -824,10 +941,35 @@ function stopAudio() {
   setPlayIcon(false);
 }
 
-async function playIndex(i) {
+// ---------- 播放统计（个性化推荐的信号） ----------
+// 听不够 15 秒就切走算「跳过」；收听时长每 10 秒批量落盘一次，避免每帧触发存储防抖。
+const SKIP_SECONDS = 15;
+const LISTEN_FLUSH_SEC = 10;
+let listenBvid = '';
+let listenPending = 0;
+let listenLast = 0;
+
+function flushListen() {
+  if (listenPending > 0 && listenBvid) Store.addListen(listenBvid, listenPending);
+  listenPending = 0;
+  listenLast = 0;
+}
+
+// 离开上一首时结算。跳过判定必须在 stopAudio() 之前做：它会把进度清零。
+function settleLeaving(nextBvid) {
+  const prev = state.current;
+  if (prev && prev.bvid && prev.bvid !== nextBvid && audio.src && !audio.ended
+    && audio.currentTime > 0 && audio.currentTime < SKIP_SECONDS) {
+    Store.recordSkip(prev.bvid);
+  }
+  flushListen();
+}
+
+async function playIndex(i, manual = true) {
   const track = state.queue[i];
   if (!track) return;
   const seq = ++playSeq;
+  settleLeaving(track.bvid);
   stopAudio(); // 旧音轨立刻停，界面与实际播放状态保持一致
   state.index = i;
   state.current = { ...track };
@@ -853,6 +995,8 @@ async function playIndex(i) {
     setBitrate(data);
     loadChapters(track.bvid, data.cid);
     Store.addHistory(track);
+    // 播放统计与 history 分开记：history 只说「播过」，这里说「播得怎么样」。
+    Store.recordPlay({ ...track, cid: state.current.cid || track.cid }, { manual, mid: data.mid || '' });
     renderSubNav();
     if (state.view === 'history') renderList();
     updateMediaSession(track);
@@ -955,7 +1099,7 @@ function nextTrack(manual = true) {
     if (state.loop === 'list' || manual) next = 0;
     else { audio.pause(); return; }
   }
-  playIndex(next);
+  playIndex(next, manual);
 }
 
 function prevTrack() {
@@ -1061,8 +1205,13 @@ if (isElectron && bridge && bridge.onTrayCommand) {
 
 audio.addEventListener('play', () => { setPlayIcon(true); reportTraySoon(); });
 audio.addEventListener('playing', () => { state.skipCount = 0; reportTraySoon(); });
-audio.addEventListener('pause', () => { setPlayIcon(false); reportTraySoon(); });
-audio.addEventListener('ended', () => nextTrack(false));
+audio.addEventListener('pause', () => { setPlayIcon(false); reportTraySoon(); flushListen(); });
+audio.addEventListener('ended', () => {
+  const bvid = state.current?.bvid || '';
+  if (bvid) Store.recordFinish(bvid);
+  flushListen();
+  nextTrack(false);
+});
 audio.addEventListener('seeked', reportTraySoon);
 audio.addEventListener('volumechange', reportTraySoon);
 audio.addEventListener('loadedmetadata', () => {
@@ -1098,6 +1247,15 @@ audio.addEventListener('timeupdate', () => {
   $('currentTime').textContent = audio.duration ? fmtTime(audio.currentTime) : '0:00';
   $('remainTime').textContent = audio.duration ? `-${fmtTime(audio.duration - audio.currentTime)}` : '';
   reportTrayTime();
+  // 累计实际收听时长。拖回去重播的部分不重复计：只有进度往前走才累加。
+  const bvid = state.current?.bvid || '';
+  if (bvid !== listenBvid) { flushListen(); listenBvid = bvid; }
+  if (bvid && !audio.paused) {
+    const delta = audio.currentTime - listenLast;
+    if (delta > 0 && delta < 5) listenPending += delta;
+  }
+  listenLast = audio.currentTime;
+  if (listenPending >= LISTEN_FLUSH_SEC) flushListen();
 });
 
 // ---------- 事件绑定 ----------
@@ -1141,7 +1299,7 @@ $('trackGrid').addEventListener('click', (e) => {
   const like = e.target.closest('[data-like]');
   if (like) { toggleLike(findTrack(like.dataset.like)); return; }
   const card = e.target.closest('.card');
-  if (card) playFrom(state.feed.items, Number(card.dataset.index), { type: 'feed', category: state.category, label: currentCategory().name });
+  if (card) playFrom(state.feed.items, Number(card.dataset.index), { type: 'feed', category: state.category, order: state.feed.order, label: currentCategory().name });
 });
 
 $('playlistRow').addEventListener('click', (e) => {
@@ -1208,6 +1366,16 @@ $('searchTabs').addEventListener('click', (e) => {
 $('searchOrder').addEventListener('change', (e) => {
   state.search.order = e.target.value;
   runSearch({ reset: true, manual: true });
+});
+
+// 发现页排序。切换后整个列表重置：两种排序的结果不能混在同一个队列里。
+$('feedOrder').addEventListener('change', (e) => {
+  const order = e.target.value;
+  Store.setSetting('feedOrder', order);
+  state.feed.order = order;
+  resetFeed();
+  loadFeed(true);
+  loadPlaylists();
 });
 
 $('refreshBtn').addEventListener('click', () => {
@@ -1757,6 +1925,7 @@ if (isElectron && bridge) {
 // ---------- 初始化 ----------
 
 $('quality').value = Store.getSetting('quality') || 'auto';
+$('feedOrder').value = Store.getSetting('feedOrder') || 'foryou';
 applyLoop();
 const vol = Store.getSetting('volume');
 audio.volume = typeof vol === 'number' ? vol : 0.8;

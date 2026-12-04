@@ -103,6 +103,7 @@
 
       <section id="viewDiscover" class="view">
         <div class="banner hidden" id="degradedBanner"></div>
+        <div class="banner hidden" id="tasteBanner">听几首之后，推荐会按你的口味变化。当前按分类综合排序展示。</div>
         <div class="page-head">
           <h1>发现</h1>
           <p>按风格或场景浏览，滚动到底自动加载</p>
@@ -119,7 +120,7 @@
         <div class="section hidden" id="playlistSection">
           <div class="section-head">
             <h2>推荐歌单</h2>
-            <span class="section-sub">来自 B 站合集，整单连播</span>
+            <span class="section-sub" id="playlistSub">来自 B 站合集，整单连播</span>
           </div>
           <div class="playlist-row" id="playlistRow"></div>
         </div>
@@ -128,6 +129,12 @@
           <div class="section-head">
             <h2 id="feedTitle">华语流行</h2>
             <span class="section-sub">单曲</span>
+            <select id="feedOrder" class="select-sm" title="单曲排序">
+              <option value="foryou">猜你喜欢</option>
+              <option value="totalrank">综合排序</option>
+              <option value="pubdate">最新发布</option>
+              <option value="click">最多播放</option>
+            </select>
           </div>
           <div class="grid" id="trackGrid"></div>
           <div class="list-status" id="feedStatus"></div>

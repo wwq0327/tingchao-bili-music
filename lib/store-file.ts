@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const SAVE_DEBOUNCE_MS = 300;
@@ -47,6 +47,7 @@ const defaultSettings = (): StoreSettings => ({
   loop: 'list',
   cookie: '',
   loginUser: null,
+  feedOrder: 'foryou',
 });
 
 const defaultLibrary = (): StoreDb => ({
@@ -55,6 +56,8 @@ const defaultLibrary = (): StoreDb => ({
   liked: [],
   history: [],
   savedPlaylists: [],
+  playStats: {},
+  disliked: [],
   settings: defaultSettings(),
 });
 
@@ -139,7 +142,10 @@ export function createStorage(options: StorageOptions): Storage {
     delete settings.cookie;
     delete settings.loginUser;
     library.settings = settings;
-    library.version = SCHEMA_VERSION;
+    // 版本号原样落盘：主进程只做结构兜底，版本迁移统一交给渲染层的 migrate()。
+    // 这里强行写成最新版本，会让渲染层的 v2 → v3 反推（history → playStats）被跳过。
+    const version = Number(source.version);
+    library.version = Number.isFinite(version) && version > 0 ? version : 1;
     return { library: library as unknown as StoreDb, credentials };
   }
 
@@ -160,11 +166,16 @@ export function createStorage(options: StorageOptions): Storage {
     if (!Array.isArray(merged.liked)) merged.liked = [];
     if (!Array.isArray(merged.history)) merged.history = [];
     if (!Array.isArray(merged.savedPlaylists)) merged.savedPlaylists = [];
+    if (!isPlainObject(merged.playStats)) merged.playStats = {};
+    if (!Array.isArray(merged.disliked)) merged.disliked = [];
+    if (typeof merged.settings.feedOrder !== 'string') merged.settings.feedOrder = 'foryou';
     // 已废弃字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
     // 必须显式删——上面的展开会把旧数据里的残留原样带回来。
     delete merged.stats;
     delete merged.settings.lastAlbum;
-    merged.version = SCHEMA_VERSION;
+    // 保留读到的版本号（没有就当 v1），让渲染层按 fromVersion 跑完整迁移链。
+    const version = Number(source.version);
+    merged.version = Number.isFinite(version) && version > 0 ? version : 1;
     return merged as unknown as StoreDb;
   }
 

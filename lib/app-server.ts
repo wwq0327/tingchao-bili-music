@@ -10,6 +10,8 @@ import * as cache from './cache';
 import * as categories from './categories';
 import * as login from './login';
 import * as appLog from './app-log';
+import * as coverCache from './cover-cache';
+import * as taste from './taste';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -32,24 +34,7 @@ const AUDIO_TIMEOUT_MS = 20000;
 const IMAGE_TIMEOUT_MS = 10000;
 const IMAGE_HOSTS = ['hdslb.com', 'bilibili.com', 'biliimg.com'];
 
-export async function mapLimit<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    for (;;) {
-      const index = cursor;
-      cursor += 1;
-      if (index >= items.length) return;
-      out[index] = await fn(items[index], index);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
+// 并发上限执行器在 lib/taste.ts（mapLimit）：推荐链路用它，HTTP 层不再需要。
 
 // 音轨地址登记表。<audio> 标签发不了自定义请求头，所以不能让 Cookie 走 URL；
 // 改为 /api/track 发一个不透明 id，代理端按 id 查回真实地址和 Cookie。
@@ -123,6 +108,12 @@ const CID_RE = /^\d{1,20}$/;
 const BAD_BVID = { error: 'bvid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
 const BAD_CID = { error: 'cid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
 
+// 搜索排序口径。发现页与搜索页共用，前端只传这几个值，其余一律回落综合排序。
+const ORDER_VALUES = ['totalrank', 'pubdate', 'click', 'stow', 'dm'];
+
+// 请求体上限。/api/for-you 只收播放统计，几十 KB 足够；不设上限等于让本机服务白吃内存。
+const BODY_MAX_BYTES = 512 * 1024;
+
 const STATUS_FOR: Record<string, number> = {
   RATE_LIMITED: 429,
   NETWORK: 502,
@@ -144,20 +135,11 @@ export interface AppServerOptions {
   vendorDir?: string | null;
 }
 
-interface PlaylistCandidate {
-  kind: 'season' | 'compilation';
-  bvid: string;
-  title: string;
-  cover: string;
-  author: string;
-  epCount: number;
-  duration?: number;
-  intro: string;
-}
-
 export function createAppServer(options: AppServerOptions): http.Server {
   const { publicDir, envCookie = '' } = options;
   const rootDir = path.resolve(publicDir);
+  // 启动时清一次过期封面，避免缓存目录只增不减
+  coverCache.prune();
 
   function json(res: http.ServerResponse, status: number, data: unknown): void {
     const body = JSON.stringify(data);
@@ -265,56 +247,8 @@ export function createAppServer(options: AppServerOptions): http.Server {
     return list.some((s) => host === s || host.endsWith(`.${s}`));
   }
 
-  // 探一个候选视频：真合集 → 歌单；没合集但够长 → 拼盘；都不是 → null。
-  // 两种情况都只用一次 view 请求，拼盘路径不额外打接口。
-  async function probePlaylistCandidate(item: bili.SearchItem, cookie: string): Promise<PlaylistCandidate | null> {
-    let info: bili.VideoInfo;
-    try {
-      info = await bili.getVideoInfo(item.bvid, cookie);
-    } catch {
-      return null;
-    }
-    const season = info?.ugc_season;
-    if (season && season.ep_count && season.ep_count >= 4) {
-      return {
-        kind: 'season',
-        bvid: item.bvid,
-        title: String(season.title || item.title).trim(),
-        cover: bili.coverOf(season.cover, item.pic),
-        author: item.author,
-        epCount: season.ep_count,
-        intro: String(season.intro || '').slice(0, 80),
-      };
-    }
-    if (bili.isCompilation(info, { requireTitle: true })) {
-      return {
-        kind: 'compilation',
-        bvid: item.bvid,
-        title: String(info.title || item.title).trim(),
-        cover: bili.normalizePic(info.pic) || item.pic,
-        author: info.owner?.name || item.author || '',
-        epCount: Array.isArray(info.pages) && info.pages.length > 1 ? info.pages.length : 1,
-        duration: info.duration || 0,
-        intro: String(info.desc || '').slice(0, 80),
-      };
-    }
-    return null;
-  }
-
-  function splitProbeResults(probed: Array<PlaylistCandidate | null>): {
-    items: PlaylistCandidate[];
-    compilations: PlaylistCandidate[];
-  } {
-    const seen = new Set<string>();
-    const seasons: PlaylistCandidate[] = [];
-    const compilations: PlaylistCandidate[] = [];
-    for (const p of probed) {
-      if (!p || seen.has(p.title)) continue;
-      seen.add(p.title);
-      (p.kind === 'compilation' ? compilations : seasons).push(p);
-    }
-    return { items: seasons, compilations };
-  }
+  // 歌单判定与分类在 lib/taste.ts（probePlaylists）：推荐路径与搜索路径共用一套判断，
+  // 「什么算歌单」只在那里定义一次。
 
   // ---------- 内容发现 ----------
 
@@ -322,12 +256,14 @@ export function createAppServer(options: AppServerOptions): http.Server {
     const categoryId = u.searchParams.get('category') || 'huayu';
     const page = Math.max(1, Math.min(Number(u.searchParams.get('page') || 1), 50));
     const pageSize = Math.max(6, Math.min(Number(u.searchParams.get('pageSize') || 24), 40));
+    const orderParam = u.searchParams.get('order') || '';
+    const order = ORDER_VALUES.includes(orderParam) ? orderParam : 'totalrank';
     const cookie = cookieOf(req);
 
     const category = categories.getCategory(categoryId);
     if (!category) return json(res, 400, { error: '未知分类' });
 
-    const key = `feed:${categoryId}:${page}:${pageSize}:${bili.cookieTag(cookie)}`;
+    const key = `feed:${categoryId}:${page}:${pageSize}:${order}:${bili.cookieTag(cookie)}`;
     const degradedKey = `${key}:degraded`;
     if (u.searchParams.get('refresh') === '1') {
       cache.drop(key);
@@ -345,7 +281,7 @@ export function createAppServer(options: AppServerOptions): http.Server {
     try {
       // 主路径：搜索按关键词翻页，内容近乎无限。
       const result = await bili.searchVideos({
-        keyword: category.keyword, page, pageSize, cookie,
+        keyword: category.keyword, page, pageSize, order, cookie,
       });
       payload = {
         items: result.items,
@@ -353,6 +289,7 @@ export function createAppServer(options: AppServerOptions): http.Server {
         hasMore: page < Math.min(result.numPages || 1, 50),
         total: result.numResults,
         source: 'search',
+        order,
       };
     } catch (err) {
       // 降级：搜索被风控时退回音乐分区列表（只有前几页）。
@@ -377,7 +314,7 @@ export function createAppServer(options: AppServerOptions): http.Server {
     return json(res, 200, payload);
   }
 
-  // 推荐歌单：搜索「合集」类关键词，逐个探合集字段。
+  // 推荐歌单（冷启动与兜底路径）：搜索「合集」类关键词，逐个探合集字段。
   // 搜索结果里的 episode_count_text 不可靠（实测 0/20），只能探 view 接口。
   async function apiPlaylists(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
     const categoryId = u.searchParams.get('category') || 'huayu';
@@ -398,12 +335,46 @@ export function createAppServer(options: AppServerOptions): http.Server {
       // 探测池 8：切一次分类是 2 次搜索 + 这里每个候选一次 view 探测（4 并发），
       // 池子越大上游请求放大越厉害。合集够用时 limit 仍能凑满，不够时推荐位少一两个。
       const pool = (looksLikeAlbum.length >= 4 ? looksLikeAlbum : candidates).slice(0, 8);
-      const probed = await mapLimit(pool, 4, (item) => probePlaylistCandidate(item, cookie));
-      const { items: seasons, compilations } = splitProbeResults(probed);
-      // 推荐位以真合集为主，拼盘最多补 2 个，排在合集之后，不混排。
-      return { items: seasons.slice(0, limit), compilations: compilations.slice(0, 2) };
+      // 歌单在前、拼盘在后，两类不混排；拼盘最多补 2 个（上限在 taste.TUNING 里）。
+      return taste.probePlaylists(pool, cookie, { limit });
     });
     return json(res, 200, items);
+  }
+
+  // ---------- 个性化推荐 ----------
+  // 这里只做 HTTP 适配：读 body、校验方法、交给 lib/taste.ts 的 recommend()。
+  // 算法本体（画像、候选、打分、歌单分类、缓存）全部在 taste.ts，其他程序可直接调用它。
+
+  function readJsonBody(req: http.IncomingMessage): Promise<any | null> {
+    return new Promise((resolve) => {
+      let size = 0;
+      let done = false;
+      const chunks: Buffer[] = [];
+      const finish = (value: any | null) => { if (!done) { done = true; resolve(value); } };
+      req.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > BODY_MAX_BYTES) { req.destroy(); finish(null); return; }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+        catch { finish(null); }
+      });
+      req.on('error', () => finish(null));
+    });
+  }
+
+  async function apiForYou(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: '不支持的请求方法' });
+    const body = await readJsonBody(req);
+    if (!body) return json(res, 400, { error: '请求体不是合法 JSON', code: 'BAD_REQUEST', kind: 'skip' });
+    const result = await taste.recommend(body, {
+      cookie: cookieOf(req),
+      limit: Number(u.searchParams.get('limit') || 24),
+      playlistLimit: Number(u.searchParams.get('playlistLimit') || 8),
+      refresh: u.searchParams.get('refresh') === '1',
+    });
+    return json(res, 200, result);
   }
 
   async function apiSearch(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
@@ -411,7 +382,6 @@ export function createAppServer(options: AppServerOptions): http.Server {
     if (!keyword) return json(res, 400, { error: '缺少搜索关键词' });
     const page = Math.max(1, Math.min(Number(u.searchParams.get('page') || 1), 50));
     const type = u.searchParams.get('type') === 'playlist' ? 'playlist' : 'video';
-    const ORDER_VALUES = ['totalrank', 'pubdate', 'click', 'stow', 'dm'];
     const orderParam = u.searchParams.get('order') || '';
     const order = ORDER_VALUES.includes(orderParam) ? orderParam : 'totalrank';
     const cookie = cookieOf(req);
@@ -423,8 +393,8 @@ export function createAppServer(options: AppServerOptions): http.Server {
           keyword: `${keyword} 合集 歌单`, page, pageSize: 20, cookie,
         });
         const pool = candidates.slice(0, 14);
-        const probed = await mapLimit(pool, 4, (item) => probePlaylistCandidate(item, cookie));
-        return splitProbeResults(probed);
+        // 搜索页不卡拼盘数量：用户是带着「找歌单」的意图来的，两类都列出来更诚实。
+        return taste.probePlaylists(pool, cookie, { compilationLimit: pool.length });
       });
       return json(res, 200, { ...items, page, hasMore: page < 20, type });
     }
@@ -500,6 +470,8 @@ export function createAppServer(options: AppServerOptions): http.Server {
       duration: info?.duration || 0,
       title: info?.title || '',
       author: info?.owner?.name || '',
+      // mid 用来在本地累计「常听 UP 主」画像，播放统计靠它聚合。
+      mid: info?.owner?.mid ? String(info.owner.mid) : '',
       pic: bili.normalizePic(info?.pic || ''),
       season,
     });
@@ -581,6 +553,18 @@ export function createAppServer(options: AppServerOptions): http.Server {
     if (!hostAllowed(parsed.hostname, IMAGE_HOSTS)) {
       return json(res, 403, { error: `图片域名不在白名单内：${parsed.hostname}` });
     }
+
+    // 命中磁盘缓存就不再打上游：重启后几百张封面不用重新拉一遍。
+    const cached = coverCache.get(imageUrl);
+    if (cached) {
+      res.writeHead(200, {
+        'Content-Type': cached.contentType,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(cached.body);
+      return;
+    }
+
     const ctl = upstreamControl(res, IMAGE_TIMEOUT_MS);
     let upstream: Response;
     try {
@@ -598,16 +582,22 @@ export function createAppServer(options: AppServerOptions): http.Server {
       ctl.release();
       return json(res, 502, { error: `图片服务器返回 ${upstream.status}` });
     }
+    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+    // 封面只有几十 KB，整份读完再回写；上游失败不写缓存。
+    let body: Buffer;
+    try {
+      body = Buffer.from(await upstream.arrayBuffer());
+    } catch {
+      ctl.release();
+      return json(res, 502, { error: '图片读取失败', code: 'UPSTREAM', kind: 'retry' });
+    }
+    ctl.release();
+    coverCache.put(imageUrl, body, contentType);
     res.writeHead(200, {
-      'Content-Type': upstream.headers.get('content-type') || 'image/jpeg',
+      'Content-Type': contentType,
       'Cache-Control': 'public, max-age=86400',
     });
-    if (!upstream.body) { ctl.release(); res.end(); return; }
-    try {
-      await pipeBody(req, res, upstream.body);
-    } finally {
-      ctl.release();
-    }
+    res.end(body);
   }
 
   // ---------- 登录 ----------
@@ -659,6 +649,8 @@ export function createAppServer(options: AppServerOptions): http.Server {
           return await apiFeed(req, res, u);
         case '/api/playlists':
           return await apiPlaylists(req, res, u);
+        case '/api/for-you':
+          return await apiForYou(req, res, u);
         case '/api/search':
           return await apiSearch(req, res, u);
         case '/api/season':

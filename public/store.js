@@ -10,9 +10,11 @@
 //
 // key 不变，靠 version 字段做迁移：
 // v1（无 version）→ v2：补 savedPlaylists，音质枚举 normal/high 折叠为 auto。
+// v2 → v3：补 playStats / disliked / settings.feedOrder，并从 history 反推一次初始统计。
 const DB_KEY = 'bili-music-desktop-v1';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const QUALITY_VALUES = ['auto', 'standard', 'low'];
+const FEED_ORDER_VALUES = ['foryou', 'totalrank', 'pubdate', 'click'];
 
 // 与服务端 lib/bili.ts 的 BVID_RE 保持一致。
 // 畸形 bvid 一旦进到本地数据，前端拼 CSS 选择器时会抛 SyntaxError，整条渲染链路中断、视图空白。
@@ -41,6 +43,8 @@ const defaultDB = () => ({
   liked: [],
   history: [],
   savedPlaylists: [],
+  playStats: {},
+  disliked: [],
   settings: {
     cookie: '',
     // 扫码登录后的资料快照：{ mid, uname, face, vip, vipType }。只用于显示。
@@ -48,6 +52,7 @@ const defaultDB = () => ({
     quality: 'auto',
     volume: 0.8,
     loop: 'list',
+    feedOrder: 'foryou',
   },
 });
 
@@ -64,14 +69,42 @@ function migrate(input) {
   // v1 → v2：补 savedPlaylists 容器，音质枚举由下面的统一兜底折叠为 auto
   if (fromVersion < 2 && !Array.isArray(db.savedPlaylists)) db.savedPlaylists = [];
 
+  // v2 → v3：补播放统计与负反馈容器，并从 history 反推一次初始值。
+  // 反推只给 playCount=1、listenSec=0：老数据无法区分「听进去」和「点开就走」，
+  // 服务端会把它算作无效行为，因此升级后依然走冷启动，直到真的听够几首。
+  if (fromVersion < 3) {
+    if (!db.playStats || typeof db.playStats !== 'object' || Array.isArray(db.playStats)) db.playStats = {};
+    if (!Array.isArray(db.disliked)) db.disliked = [];
+    for (const t of Array.isArray(db.history) ? db.history : []) {
+      if (!t || !isBvid(t.bvid) || db.playStats[t.bvid]) continue;
+      db.playStats[t.bvid] = {
+        bvid: t.bvid,
+        cid: t.cid || '',
+        title: t.title || '',
+        author: t.author || '',
+        mid: '',
+        duration: t.duration || 0,
+        playCount: 1,
+        listenSec: 0,
+        finishCount: 0,
+        skipCount: 0,
+        manualCount: 0,
+        lastPlayedAt: t.playedAt || 0,
+      };
+    }
+  }
+
   // 以后 schema 有变更，在此按 fromVersion < N 追加分支；不要回头改已有分支
 
   if (!Array.isArray(db.albums) || !db.albums.length) db.albums = base.albums;
   if (!Array.isArray(db.liked)) db.liked = [];
   if (!Array.isArray(db.history)) db.history = [];
   if (!Array.isArray(db.savedPlaylists)) db.savedPlaylists = [];
+  if (!db.playStats || typeof db.playStats !== 'object' || Array.isArray(db.playStats)) db.playStats = {};
+  if (!Array.isArray(db.disliked)) db.disliked = [];
   db.settings = { ...base.settings, ...(db.settings || {}) };
   if (!QUALITY_VALUES.includes(db.settings.quality)) db.settings.quality = 'auto';
+  if (!FEED_ORDER_VALUES.includes(db.settings.feedOrder)) db.settings.feedOrder = 'foryou';
   // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
   // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
   // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。
@@ -128,6 +161,17 @@ function sanitizeDb(target) {
   target.history = keepTracks(target.history);
   target.savedPlaylists = (Array.isArray(target.savedPlaylists) ? target.savedPlaylists : []).filter((p) => {
     if (p && isBvid(p.seedBvid)) return true;
+    dropped++;
+    return false;
+  });
+  // playStats 的 key 就是 bvid：畸形 key 会被拼进请求与选择器，必须删。
+  const stats = target.playStats && typeof target.playStats === 'object' ? target.playStats : {};
+  for (const key of Object.keys(stats)) {
+    if (!isBvid(key) || !stats[key]) { delete stats[key]; dropped++; }
+  }
+  target.playStats = stats;
+  target.disliked = (Array.isArray(target.disliked) ? target.disliked : []).filter((b) => {
+    if (isBvid(b)) return true;
     dropped++;
     return false;
   });
@@ -255,6 +299,26 @@ function mergeDb(base, incoming) {
     savedPlaylists.push(p);
   }
 
+  // 播放统计取较大值而不是相加：同一份备份导入两次，相加会让次数翻倍。
+  const playStats = { ...base.playStats };
+  for (const [bvid, inc] of Object.entries(incoming.playStats || {})) {
+    if (!isBvid(bvid) || !inc) continue;
+    const cur = playStats[bvid];
+    if (!cur) { playStats[bvid] = { ...inc, bvid }; continue; }
+    playStats[bvid] = {
+      ...cur,
+      // 资料以本机为准（标题、作者、mid 可能更新），计数取较大值
+      playCount: Math.max(cur.playCount || 0, inc.playCount || 0),
+      listenSec: Math.max(cur.listenSec || 0, inc.listenSec || 0),
+      finishCount: Math.max(cur.finishCount || 0, inc.finishCount || 0),
+      skipCount: Math.max(cur.skipCount || 0, inc.skipCount || 0),
+      manualCount: Math.max(cur.manualCount || 0, inc.manualCount || 0),
+      lastPlayedAt: Math.max(cur.lastPlayedAt || 0, inc.lastPlayedAt || 0),
+    };
+  }
+
+  const disliked = [...new Set([...(base.disliked || []), ...(incoming.disliked || [])])];
+
   return {
     ...base,
     version: SCHEMA_VERSION,
@@ -262,6 +326,8 @@ function mergeDb(base, incoming) {
     liked: unionByBvid(base.liked, incoming.liked),
     history,
     savedPlaylists,
+    playStats,
+    disliked,
     // 音质、音量、循环与登录态都保持本机
     settings: { ...base.settings },
   };
@@ -374,6 +440,112 @@ const Store = {
   clearHistory() {
     this.db.history = [];
     saveDB();
+  },
+
+  // ---------- 播放统计（个性化推荐的信号） ----------
+  // history 只记「播过什么」，这里记「播得怎么样」。两者分开：history 会被 500 条上限淘汰，
+  // 而「常听」需要长期累积。
+
+  /** @param {any} track @returns {PlayStat} */
+  ensureStat(track) {
+    const bvid = track.bvid;
+    let s = this.db.playStats[bvid];
+    if (!s) {
+      s = {
+        bvid,
+        cid: track.cid || '',
+        title: track.title || '',
+        author: track.author || '',
+        mid: '',
+        duration: track.duration || 0,
+        playCount: 0,
+        listenSec: 0,
+        finishCount: 0,
+        skipCount: 0,
+        manualCount: 0,
+        lastPlayedAt: 0,
+      };
+      this.db.playStats[bvid] = s;
+    }
+    return s;
+  },
+
+  getPlayStat(bvid) { return this.db.playStats[bvid] || null; },
+
+  /** @param {any} track @param {{ manual?: boolean, mid?: string }} [opts] */
+  recordPlay(track, opts = {}) {
+    if (!isBvid(track && track.bvid)) return;
+    const s = this.ensureStat(track);
+    s.playCount += 1;
+    if (opts.manual) s.manualCount += 1;
+    // 资料跟着最新一次播放刷新：标题、作者、时长可能已经变了。
+    if (track.cid) s.cid = track.cid;
+    if (track.title) s.title = track.title;
+    if (track.author) s.author = track.author;
+    if (track.duration) s.duration = track.duration;
+    if (opts.mid) s.mid = String(opts.mid);
+    s.lastPlayedAt = Date.now();
+    saveDB();
+  },
+
+  /** @param {string} bvid @param {number} seconds */
+  addListen(bvid, seconds) {
+    const s = this.db.playStats[bvid];
+    const sec = Number(seconds);
+    if (!s || !Number.isFinite(sec) || sec <= 0) return;
+    s.listenSec += sec;
+    saveDB();
+  },
+
+  /** @param {string} bvid */
+  recordFinish(bvid) {
+    const s = this.db.playStats[bvid];
+    if (!s) return;
+    s.finishCount += 1;
+    saveDB();
+  },
+
+  /** @param {string} bvid */
+  recordSkip(bvid) {
+    const s = this.db.playStats[bvid];
+    if (!s) return;
+    s.skipCount += 1;
+    saveDB();
+  },
+
+  // ---------- 负反馈 ----------
+
+  isDisliked(bvid) { return this.db.disliked.includes(bvid); },
+
+  /** @param {string} bvid */
+  dislike(bvid) {
+    if (!isBvid(bvid)) return false;
+    if (!this.db.disliked.includes(bvid)) {
+      this.db.disliked.unshift(bvid);
+      if (this.db.disliked.length > 500) this.db.disliked.length = 500;
+      saveDB();
+    }
+    return true;
+  },
+
+  // 汇总成 /api/for-you 需要的信号。只取最近 400 条统计，避免请求体无限增长。
+  signals() {
+    const liked = new Set(this.db.liked.map((t) => t.bvid));
+    const inAlbum = new Set();
+    for (const a of this.db.albums) for (const t of a.tracks) inAlbum.add(t.bvid);
+    const stats = Object.values(this.db.playStats)
+      .sort((x, y) => (y.lastPlayedAt || 0) - (x.lastPlayedAt || 0))
+      .slice(0, 400)
+      .map((s) => ({ ...s, liked: liked.has(s.bvid), inAlbum: inAlbum.has(s.bvid) }));
+    return {
+      stats,
+      disliked: this.db.disliked.slice(0, 500),
+      savedPlaylists: this.db.savedPlaylists.slice(0, 50).map((p) => ({
+        seedBvid: p.seedBvid,
+        author: p.author || '',
+        title: p.title || '',
+      })),
+    };
   },
 
   // ---------- 歌单收藏（存 ID + 快照，不存几百个 BV 号） ----------
