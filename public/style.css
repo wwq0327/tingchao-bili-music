@@ -270,6 +270,13 @@ body:not(.electron) .win-controls { display: none; }
 .card-like.on { color: var(--red); fill: var(--red); }
 .card-like.on .ic { fill: currentColor; }
 .card-views { font-size: 10px; color: var(--ink-faint); margin-left: auto; font-variant-numeric: tabular-nums; }
+/* 专辑视图的移除按钮：只有从专辑移除这一个用途，喜欢/历史视图不渲染 */
+.card-remove {
+  border: none; background: transparent; color: var(--ink-faint); padding: 0; width: 18px; height: 18px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.card-remove .ic { width: 13px; height: 13px; stroke-width: 2.2; }
+.card-remove:hover { color: var(--red); }
 
 /* 列表状态与哨兵 */
 .list-status { text-align: center; color: var(--ink-faint); font-size: 12px; padding: 18px 0 6px; min-height: 20px; }

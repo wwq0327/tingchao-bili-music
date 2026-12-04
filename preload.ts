@@ -21,6 +21,8 @@ const api: TingchaoApi = {
   storeBackup: () => ipcRenderer.sendSync('store:backup'),
   // 导入后调用：把主进程防抖里的改动立刻写盘，刷新页面才不会读到旧文件
   storeFlush: () => ipcRenderer.sendSync('store:flush'),
+  // 设置页展示用：打包后没有终端，错误只落在 logs/app.log，用户反馈时要能自己找到
+  appLogPath: () => ipcRenderer.sendSync('app-log:path'),
 };
 
 contextBridge.exposeInMainWorld('tingchao', api);

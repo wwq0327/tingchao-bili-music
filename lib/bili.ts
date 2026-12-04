@@ -10,6 +10,9 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 const REFERER = 'https://www.bilibili.com/';
 const API = 'https://api.bilibili.com';
 
+// bvid 格式的唯一来源：路由校验、搜索结果过滤、导入清洗都走它，避免各处各写一套。
+export const BVID_RE = /^BV[0-9A-Za-z]{10}$/;
+
 const MIXIN_KEY_ENC_TAB = [
   46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
   33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61,
@@ -583,7 +586,8 @@ export async function searchVideos(options: SearchOptions): Promise<SearchResult
     }
     if (json.code !== 0) throw new BiliError(`搜索失败（${json.code}）：${formatError(json)}`, classifyCode(json.code));
 
-    const raw = (json.data?.result || []).filter((x: any) => x && x.bvid);
+    // 只认格式合法的 bvid：畸形值流到前端会被拼进 CSS 选择器，抛 SyntaxError 会中断整条渲染链路。
+    const raw = (json.data?.result || []).filter((x: any) => x && typeof x.bvid === 'string' && BVID_RE.test(x.bvid));
     return {
       items: raw.map((x: any) => ({
         bvid: x.bvid,

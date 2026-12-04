@@ -194,12 +194,16 @@ function renderSubNav() {
 
 // ---------- 渲染片段 ----------
 
-function trackCard(t, i) {
+function trackCard(t, i, opts) {
   const liked = Store.isLiked(t.bvid);
   const img = t.pic ? `<img src="${escapeHtml(imgUrl(t.pic))}" alt="" loading="lazy">` : '';
   const views = fmtViews(t.views);
   const timeLabel = t.playedAt
     ? new Date(t.playedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '';
+  // 移除按钮只在专辑视图出现：加进专辑的曲目此前没有任何办法删掉。
+  const removeBtn = opts && opts.removable
+    ? `<button class="card-remove" data-remove="${escapeHtml(t.bvid)}" title="从专辑移除">${icon('x')}</button>`
     : '';
   return `<div class="card" data-bvid="${escapeHtml(t.bvid)}" data-index="${i}">
     <div class="card-cover">${img}
@@ -211,6 +215,7 @@ function trackCard(t, i) {
       <div class="card-author">${escapeHtml(t.author || 'UP 主')}</div>
       <div class="card-meta">
         <button class="card-like${liked ? ' on' : ''}" data-like="${escapeHtml(t.bvid)}" title="喜欢">${icon('heart')}</button>
+        ${removeBtn}
         <span class="card-views">${timeLabel || (views ? `${views} 播放` : '')}</span>
       </div>
     </div>
@@ -264,7 +269,10 @@ function updatePlayingCard() {
   const bvid = state.current?.bvid || '';
   document.querySelectorAll('.card.playing, .track-row.playing').forEach((el) => el.classList.remove('playing'));
   if (!bvid) return;
-  document.querySelectorAll(`.card[data-bvid="${bvid}"], .track-row[data-bvid="${bvid}"]`).forEach((el) => el.classList.add('playing'));
+  // 选择器侧必须转义：数据入口已过滤畸形 bvid，但内存里的 feed/queue 未必都经过那一层，
+  // 抛 SyntaxError 会中断整条渲染链路。
+  const sel = CSS.escape(String(bvid || ''));
+  document.querySelectorAll(`.card[data-bvid="${sel}"], .track-row[data-bvid="${sel}"]`).forEach((el) => el.classList.add('playing'));
 }
 
 // ---------- 发现：分类 + 信息流 ----------
@@ -695,8 +703,10 @@ function renderList() {
   const list = d.list();
   $('listTitle').textContent = d.title();
   $('listSub').textContent = d.sub();
+  // 只有「最近播放」能整体清空，且空列表时不必显示按钮
+  $('clearHistoryBtn').classList.toggle('hidden', state.view !== 'history' || !list.length);
   if (!list.length) { renderEmpty($('listGrid'), d.empty[0], d.empty[1]); return; }
-  $('listGrid').innerHTML = list.map(trackCard).join('');
+  $('listGrid').innerHTML = list.map((t, i) => trackCard(t, i, { removable: state.view === 'album' })).join('');
   updatePlayingCard();
 }
 
@@ -723,10 +733,39 @@ function toggleLike(track) {
   if (!track) return;
   const nowLiked = Store.toggleLike(track);
   toast(nowLiked ? '已加入我喜欢的' : '已取消喜欢');
-  document.querySelectorAll(`[data-like="${track.bvid}"]`).forEach((b) => b.classList.toggle('on', nowLiked));
+  document.querySelectorAll(`[data-like="${CSS.escape(String(track.bvid || ''))}"]`).forEach((b) => b.classList.toggle('on', nowLiked));
   updateLikeButton();
   renderSubNav();
   if (state.view === 'liked') renderList();
+}
+
+// 通用确认弹框。不可逆操作（清空历史、移除曲目）都要过这一道。
+let confirmAction = null;
+
+function confirmDialog(title, text, onOk) {
+  confirmAction = onOk;
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmModal').classList.remove('hidden');
+}
+
+function closeConfirm() {
+  confirmAction = null;
+  $('confirmModal').classList.add('hidden');
+}
+
+// 从专辑移除曲目。数据层早就有 removeFromAlbum，界面一直没入口——加进去就删不掉。
+function removeTrackFromAlbum(bvid) {
+  if (state.view !== 'album') return;
+  const album = Store.getAlbum(state.albumId);
+  if (!album) return;
+  const track = album.tracks.find((t) => t.bvid === bvid);
+  if (!track) return;
+  confirmDialog('从专辑移除', `把「${track.title.slice(0, 24)}」从专辑「${album.name}」里移除？这首歌在喜欢与历史里的记录不受影响。`, () => {
+    Store.removeFromAlbum(state.albumId, bvid);
+    renderList();
+    toast('已从专辑移除');
+  });
 }
 
 function updateLikeButton() {
@@ -865,7 +904,7 @@ function handlePlayFailure(err, track, seq) {
 }
 
 function markUnavailable(bvid) {
-  document.querySelectorAll(`.track-row[data-bvid="${bvid}"]`).forEach((/** @type {any} */ el) => {
+  document.querySelectorAll(`.track-row[data-bvid="${CSS.escape(String(bvid || ''))}"]`).forEach((/** @type {any} */ el) => {
     el.classList.add('unavailable');
     el.title = '这条不可播放，已自动跳过';
   });
@@ -1122,6 +1161,9 @@ $('playlistTracks').addEventListener('click', (e) => {
 $('listGrid').addEventListener('click', (e) => {
   const like = e.target.closest('[data-like]');
   if (like) { toggleLike(findTrack(like.dataset.like)); return; }
+  // 移除分支必须排在 .card 之前：点移除不该连带触发播放。
+  const rm = e.target.closest('[data-remove]');
+  if (rm) { removeTrackFromAlbum(rm.dataset.remove); return; }
   const card = e.target.closest('.card');
   if (card) {
     const d = LIST_DEF[state.view];
@@ -1129,21 +1171,21 @@ $('listGrid').addEventListener('click', (e) => {
   }
 });
 
-// 搜索：回车立即，停止输入 600ms 后自动
-let searchTimer = null;
+// 搜索：回车或点搜索按钮才触发。
+// 早先「停止输入 600ms 后自动搜」在输入「周杰伦」这类分段输入时会连打 3 次上游，
+// 服务端缓存 key 含关键词帮不上忙，风控概率与体验双输。
 $('searchInput').addEventListener('input', () => {
-  const kw = $('searchInput').value;
-  $('searchClear').classList.toggle('hidden', !kw);
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { if (kw.trim()) runSearch({ reset: true }); else showView('discover'); }, 600);
+  $('searchClear').classList.toggle('hidden', !$('searchInput').value);
 });
+function triggerSearch() {
+  runSearch({ reset: true, manual: true }); // 关键词为空时 runSearch 自己回发现页，不打上游
+}
+$('searchBtn').addEventListener('click', triggerSearch);
 $('searchInput').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
-  clearTimeout(searchTimer);
-  runSearch({ reset: true, manual: true });
+  triggerSearch();
 });
 $('searchClear').addEventListener('click', () => {
-  clearTimeout(searchTimer);
   $('searchInput').value = '';
   $('searchClear').classList.add('hidden');
   state.search.cooldown = 0;
@@ -1465,8 +1507,9 @@ function closeQrLogin() {
 function openSettings() {
   $('cookieInput').value = Store.getSetting('cookie');
   const dir = typeof Store.dataDir === 'function' ? Store.dataDir() : '';
+  const logPath = bridge && typeof bridge.appLogPath === 'function' ? bridge.appLogPath() : '';
   $('dataPathText').textContent = dir
-    ? `${dir}（library.json / credentials.json）`
+    ? `${dir}（library.json / credentials.json${logPath ? ` / ${logPath.replace(dir + '/', '')}` : ''}）`
     : '浏览器本地存储（网页模式，不写文件）';
   renderLoginBox();
   refreshLoginStatus();
@@ -1566,14 +1609,17 @@ function applyImport(mode) {
   if (!text) return;
   Store.flushNow(); // 渲染层与主进程两层防抖都落盘，备份拿到的才是最新数据
   const backup = Store.backupNow();
+  let result = null;
   try {
-    Store.importData(text, mode);
+    result = Store.importData(text, mode);
   } catch (err) {
     toast('导入失败：' + err.message, true);
     return;
   }
   Store.flushNow(); // 导入结果立刻落盘，否则 600ms 后刷新会读到旧文件
-  toast(backup ? '导入成功，已备份原数据，正在刷新' : '导入成功，正在刷新');
+  const dropped = result && result.dropped ? result.dropped : 0;
+  const droppedNote = dropped ? `，已丢弃 ${dropped} 条格式不合法的条目` : '';
+  toast(backup ? `导入成功${droppedNote}，已备份原数据，正在刷新` : `导入成功${droppedNote}，正在刷新`);
   setTimeout(() => location.reload(), 600);
 }
 $('cancelImportBtn').addEventListener('click', () => {
@@ -1582,17 +1628,39 @@ $('cancelImportBtn').addEventListener('click', () => {
 });
 $('mergeImportBtn').addEventListener('click', () => applyImport('merge'));
 $('replaceImportBtn').addEventListener('click', () => applyImport('replace'));
+
+$('confirmCancelBtn').addEventListener('click', closeConfirm);
+$('confirmOkBtn').addEventListener('click', () => {
+  const fn = confirmAction;
+  closeConfirm();
+  if (typeof fn === 'function') fn();
+});
+
+$('clearHistoryBtn').addEventListener('click', () => {
+  confirmDialog('清空历史', '「最近播放」的全部记录会被清空，无法撤销。喜欢与专辑不受影响。', () => {
+    Store.clearHistory();
+    renderList();
+    toast('已清空播放历史');
+  });
+});
+
 document.querySelectorAll('.modal').forEach((modal) => {
   modal.addEventListener('click', (e) => {
     if (e.target !== modal) return;
-    if (modal.id === 'qrModal') closeQrLogin();
-    else modal.classList.add('hidden');
+    if (modal.id === 'qrModal') { closeQrLogin(); return; }
+    // 点遮罩关闭时也要丢掉待执行的确认动作，否则下次开框会误触发上一次的操作
+    if (modal.id === 'confirmModal') confirmAction = null;
+    modal.classList.add('hidden');
   });
 });
 
 document.addEventListener('keydown', (e) => {
-  const tag = document.activeElement && document.activeElement.tagName;
-  if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+  const active = document.activeElement;
+  const tag = active && active.tagName;
+  // 焦点在可交互控件上时把按键交给控件：早先只排除输入类，空格的 preventDefault()
+  // 会吞掉按钮自身的激活（实测 clicks=0），导致任何聚焦的按钮都无法用空格触发。
+  if (tag && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY'].includes(tag)) return;
+  if (active && /** @type {HTMLElement} */ (active).isContentEditable) return;
   // 弹窗打开时不响应全局快捷键，否则空格会同时暂停播放和滚动弹窗
   if (document.querySelector('.modal:not(.hidden)')) return;
   if (e.code === 'Space') { e.preventDefault(); playPause(); }

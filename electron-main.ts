@@ -7,6 +7,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { createAppServer } from './lib/app-server';
 import { createStorage } from './lib/store-file';
 import { PUBLIC_DIR, launchStatusFile } from './lib/paths';
+import * as appLog from './lib/app-log';
 
 // Linux 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
 // right-click 事件不派发、focus() 无法抢前台，导致托盘弹窗定位失效、右键无反应、
@@ -29,8 +30,7 @@ app.setName('tingchao-bili-music');
 try {
   app.setPath('userData', path.join(app.getPath('appData'), 'tingchao-bili-music'));
 } catch (err) {
-  const message = err instanceof Error ? err.message : String(err);
-  console.error(`[store] 固定数据目录失败，沿用默认路径：${message}`);
+  appLog.logError('main:userData', err);
 }
 
 // 打包后项目根在 app.asar 里，是只读的：device.json（设备指纹）和
@@ -132,7 +132,7 @@ function createMainWindow(): void {
   });
   mainWindow.webContents.on('did-fail-load', (event, code, desc) => {
     writeStatus({ ok: false, code, desc, time: new Date().toISOString() });
-    console.error(`窗口加载失败：${code} ${desc}`);
+    appLog.logError('main:window-load', `加载失败 code=${code} desc=${desc}`);
   });
 
   // 托盘可用时点关闭 = 隐藏；托盘不可用时保持默认（关闭即退出）
@@ -410,7 +410,7 @@ if (!gotLock) {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       writeStatus({ ok: false, stage: 'server', error: message, time: new Date().toISOString() });
-      console.error(`内嵌服务启动失败：${message}`);
+      appLog.logError('main:server', err);
       dialog.showErrorBox(
         '听潮无法启动',
         `内嵌服务没能启动：${message}\n\n请确认本机回环地址 127.0.0.1 可用后重新打开。`,
@@ -423,8 +423,7 @@ if (!gotLock) {
     try {
       trayReady = createTray();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`托盘初始化失败，已降级为关闭即退出：${message}`);
+      appLog.logError('main:tray', err);
     }
     if (!trayReady) tray = null;
 
@@ -433,7 +432,7 @@ if (!gotLock) {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       writeStatus({ ok: false, stage: 'window', error: message, time: new Date().toISOString() });
-      console.error(`主窗口创建失败：${message}`);
+      appLog.logError('main:window', err);
       dialog.showErrorBox('听潮无法启动', `主窗口创建失败：${message}`);
       app.quit();
       return;
@@ -444,7 +443,7 @@ if (!gotLock) {
     // 兜住 whenReady 链上任何意料之外的抛出，避免变成静默的 unhandled rejection。
     const message = err instanceof Error ? err.message : String(err);
     writeStatus({ ok: false, stage: 'startup', error: message, time: new Date().toISOString() });
-    console.error(`启动过程异常：${message}`);
+    appLog.logError('main:startup', err);
     try { dialog.showErrorBox('听潮无法启动', `启动过程出现异常：${message}`); } catch { /* 弹不出来也只能退出 */ }
     app.quit();
   });
@@ -466,8 +465,7 @@ if (!gotLock) {
     try {
       event.returnValue = storage.load();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[store] 读取失败：${message}`);
+      appLog.logError('store:load', err);
       event.returnValue = null;
     }
   });
@@ -489,8 +487,7 @@ if (!gotLock) {
     try {
       event.returnValue = storage.backup();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[store] 备份失败：${message}`);
+      appLog.logError('store:backup', err);
       event.returnValue = '';
     }
   });
@@ -501,10 +498,15 @@ if (!gotLock) {
     try {
       event.returnValue = storage.flush();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[store] 立即写入失败：${message}`);
+      appLog.logError('store:flush', err);
       event.returnValue = false;
     }
+  });
+
+  // 设置页「数据位置」要展示日志路径，用户反馈问题时可以直接去看 logs/app.log。
+  ipcMain.on('app-log:path', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) { event.returnValue = ''; return; }
+    event.returnValue = appLog.appLogPath();
   });
 
   ipcMain.on('tray:state', (event, payload) => {

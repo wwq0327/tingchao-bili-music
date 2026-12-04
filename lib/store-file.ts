@@ -45,7 +45,6 @@ const defaultSettings = (): StoreSettings => ({
   quality: 'auto',
   volume: 0.8,
   loop: 'list',
-  lastAlbum: 'default',
   cookie: '',
   loginUser: null,
 });
@@ -57,7 +56,6 @@ const defaultLibrary = (): StoreDb => ({
   history: [],
   savedPlaylists: [],
   settings: defaultSettings(),
-  stats: { totalPlayed: 0 },
 });
 
 const defaultCredentials = (): StoreCredentials => ({ cookie: '', loginUser: null });
@@ -162,7 +160,10 @@ export function createStorage(options: StorageOptions): Storage {
     if (!Array.isArray(merged.liked)) merged.liked = [];
     if (!Array.isArray(merged.history)) merged.history = [];
     if (!Array.isArray(merged.savedPlaylists)) merged.savedPlaylists = [];
-    if (!isPlainObject(merged.stats)) merged.stats = { totalPlayed: 0 };
+    // 已废弃字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
+    // 必须显式删——上面的展开会把旧数据里的残留原样带回来。
+    delete merged.stats;
+    delete merged.settings.lastAlbum;
     merged.version = SCHEMA_VERSION;
     return merged as unknown as StoreDb;
   }

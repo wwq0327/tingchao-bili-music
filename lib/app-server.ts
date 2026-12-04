@@ -9,6 +9,7 @@ import * as bili from './bili';
 import * as cache from './cache';
 import * as categories from './categories';
 import * as login from './login';
+import * as appLog from './app-log';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -25,6 +26,10 @@ const AUDIO_HOSTS = [
   'bilibili.com', 'hdslb.com', 'biliapi.net', 'bilivideo.com',
   'biliimg.com', 'bilibili.cn', 'biliintl.com', 'mountaintoys.cn',
 ];
+
+// 上游响应头到达前的等待上限。音频是长流，超时只作用于响应头阶段，不会掐断正在播的歌。
+const AUDIO_TIMEOUT_MS = 20000;
+const IMAGE_TIMEOUT_MS = 10000;
 const IMAGE_HOSTS = ['hdslb.com', 'bilibili.com', 'biliimg.com'];
 
 export async function mapLimit<T, R>(
@@ -101,11 +106,12 @@ function errorPayload(err: any): ErrorPayload {
     return { error: '连接 B 站失败，请检查网络后重试', code: 'NETWORK', kind: 'retry' };
   }
   // 非业务错误不透传上游原文：可能含内部地址、请求参数或堆栈片段，只落日志。
-  console.error('[server] 未归类错误:', err);
+  // 打包后没有终端，必须落盘到 logs/app.log，否则这类错误完全无从查起。
+  appLog.logError('server', err);
   return { error: '服务暂时不可用，请稍后重试', code: 'UPSTREAM', kind: 'retry' };
 }
 
-const BVID_RE = /^BV[0-9A-Za-z]{10}$/;
+const BVID_RE = bili.BVID_RE;
 const CID_RE = /^\d{1,20}$/;
 const BAD_BVID = { error: 'bvid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
 const BAD_CID = { error: 'cid 格式不正确', code: 'BAD_REQUEST', kind: 'skip' };
@@ -215,6 +221,29 @@ export function createAppServer(options: AppServerOptions): http.Server {
       return;
     }
     res.end();
+  }
+
+  // 上游连接的控制器：响应头到达前套超时，客户端断开时 abort 上游。
+  // 裸 fetch 的问题在于上游 CDN 挂起时 socket 与 reader 会长期驻留；音频代理还带 Range，
+  // 拖动进度会叠加多条悬挂连接，而 pipeBody 只覆盖「响应已到、客户端断开」。
+  //
+  // 超时只覆盖响应头到达前：音频是长流，body 读取阶段套超时会把正在播的长歌自己掐断。
+  function upstreamControl(res: http.ServerResponse, timeoutMs: number): {
+    signal: AbortSignal;
+    headersReceived(): void;
+    release(): void;
+  } {
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return {
+      signal: controller.signal,
+      // 响应头已到：撤掉超时，保留 close 监听——body 阶段客户端断开仍要 abort 上游。
+      headersReceived() { clearTimeout(timer); },
+      // 请求结束（成功、失败或客户端断开）：撤监听并释放上游。
+      release() { clearTimeout(timer); res.off('close', onClose); controller.abort(); },
+    };
   }
 
   // Cookie 只从请求头读，不出现在 URL、日志或浏览器历史里。
@@ -490,21 +519,22 @@ export function createAppServer(options: AppServerOptions): http.Server {
     if (range) headers.Range = range;
     if (entry.cookie) headers.Cookie = entry.cookie;
 
-    // 主地址失败时依次换备用 CDN。
+    // 主地址失败时依次换备用 CDN。超时与客户端断开都算「该地址失败」，继续下一个。
+    const ctl = upstreamControl(res, AUDIO_TIMEOUT_MS);
     let upstream: Response | null = null;
     let lastStatus = 0;
     for (const target of entry.urls) {
       const parsed = new URL(target);
       if (!hostAllowed(parsed.hostname, AUDIO_HOSTS)) continue;
       try {
-        upstream = await fetch(target, { headers, method: isHead ? 'HEAD' : 'GET' });
+        upstream = await fetch(target, { headers, method: isHead ? 'HEAD' : 'GET', signal: ctl.signal });
       } catch {
         upstream = null;
         continue;
       }
       if (upstream.status === 404 || upstream.status === 405) {
         if (upstream.body) await upstream.body.cancel();
-        try { upstream = await fetch(target, { headers, method: 'GET' }); } catch { upstream = null; continue; }
+        try { upstream = await fetch(target, { headers, method: 'GET', signal: ctl.signal }); } catch { upstream = null; continue; }
       }
       if (upstream.ok || upstream.status === 206) break;
       lastStatus = upstream.status;
@@ -512,8 +542,10 @@ export function createAppServer(options: AppServerOptions): http.Server {
       upstream = null;
     }
     if (!upstream) {
+      ctl.release();
       return json(res, 502, { error: lastStatus ? `音轨服务器返回 ${lastStatus}` : '音轨服务器连接失败', code: 'UPSTREAM', kind: 'retry' });
     }
+    ctl.headersReceived();
     const outHeaders: Record<string, string | number> = {
       'Content-Type': upstream.headers.get('content-type') || 'audio/mp4',
       'Accept-Ranges': 'bytes',
@@ -524,8 +556,12 @@ export function createAppServer(options: AppServerOptions): http.Server {
       if (value) outHeaders[key] = value;
     }
     res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
-    if (isHead || !upstream.body) { res.end(); return; }
-    return await pipeBody(req, res, upstream.body);
+    if (isHead || !upstream.body) { ctl.release(); res.end(); return; }
+    try {
+      await pipeBody(req, res, upstream.body);
+    } finally {
+      ctl.release();
+    }
   }
 
   async function proxyImage(req: http.IncomingMessage, res: http.ServerResponse, u: URL): Promise<void> {
@@ -536,16 +572,33 @@ export function createAppServer(options: AppServerOptions): http.Server {
     if (!hostAllowed(parsed.hostname, IMAGE_HOSTS)) {
       return json(res, 403, { error: `图片域名不在白名单内：${parsed.hostname}` });
     }
-    const upstream = await fetch(imageUrl, {
-      headers: { 'User-Agent': bili.UA, 'Referer': bili.REFERER },
-    });
-    if (!upstream.ok) return json(res, 502, { error: `图片服务器返回 ${upstream.status}` });
+    const ctl = upstreamControl(res, IMAGE_TIMEOUT_MS);
+    let upstream: Response;
+    try {
+      upstream = await fetch(imageUrl, {
+        headers: { 'User-Agent': bili.UA, 'Referer': bili.REFERER },
+        signal: ctl.signal,
+      });
+    } catch {
+      ctl.release();
+      return json(res, 502, { error: '图片服务器连接失败', code: 'UPSTREAM', kind: 'retry' });
+    }
+    ctl.headersReceived();
+    if (!upstream.ok) {
+      if (upstream.body) await upstream.body.cancel().catch(() => {});
+      ctl.release();
+      return json(res, 502, { error: `图片服务器返回 ${upstream.status}` });
+    }
     res.writeHead(200, {
       'Content-Type': upstream.headers.get('content-type') || 'image/jpeg',
       'Cache-Control': 'public, max-age=86400',
     });
-    if (!upstream.body) { res.end(); return; }
-    return await pipeBody(req, res, upstream.body);
+    if (!upstream.body) { ctl.release(); res.end(); return; }
+    try {
+      await pipeBody(req, res, upstream.body);
+    } finally {
+      ctl.release();
+    }
   }
 
   // ---------- 登录 ----------

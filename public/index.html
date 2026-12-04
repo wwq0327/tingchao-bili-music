@@ -85,9 +85,10 @@
       <div class="breadcrumb" id="breadcrumb">发现</div>
       <div class="search-wrap">
         <svg class="search-icon"><use href="#i-search"/></svg>
-        <input id="searchInput" type="text" placeholder="搜索 B 站视频、歌单，或粘贴 BV 号" autocomplete="off">
+        <input id="searchInput" type="text" placeholder="搜索 B 站视频、歌单，或粘贴 BV 号（回车或点右侧放大镜搜索）" autocomplete="off">
         <button id="searchClear" class="search-clear hidden" title="清除"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
+      <button id="searchBtn" class="icon-btn" title="搜索"><svg class="ic"><use href="#i-search"/></svg></button>
       <div class="topbar-actions">
         <select id="quality" title="音质">
           <option value="auto">最高可用</option>
@@ -165,6 +166,7 @@
         <div class="page-head">
           <h1 id="listTitle"></h1>
           <p id="listSub"></p>
+          <button id="clearHistoryBtn" class="btn ghost hidden">清空历史</button>
         </div>
         <div class="grid" id="listGrid"></div>
         <div class="list-status" id="listStatus"></div>
@@ -288,6 +290,17 @@
       <button id="replaceImportBtn" class="btn danger">覆盖导入</button>
       <button id="cancelImportBtn" class="btn ghost">取消</button>
       <button id="mergeImportBtn" class="btn primary">合并导入</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirmModal" class="modal hidden">
+  <div class="modal-card">
+    <h2 id="confirmTitle">确认</h2>
+    <p class="hint" id="confirmText"></p>
+    <div class="modal-actions">
+      <button id="confirmCancelBtn" class="btn ghost">取消</button>
+      <button id="confirmOkBtn" class="btn danger">确认</button>
     </div>
   </div>
 </div>

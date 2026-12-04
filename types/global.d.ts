@@ -21,6 +21,7 @@ declare global {
     storePath(): string;
     storeBackup(): string;
     storeFlush(): boolean;
+    appLogPath(): string;
   }
 
   interface TrayState {
@@ -70,7 +71,6 @@ declare global {
     quality: string;
     volume: number;
     loop: string;
-    lastAlbum: string;
     cookie: string;
     loginUser: { [key: string]: unknown } | null;
   }
@@ -89,7 +89,6 @@ declare global {
     history: HistoryTrack[];
     savedPlaylists: SavedPlaylist[];
     settings: StoreSettings;
-    stats: { totalPlayed: number };
   }
 
   interface StoreCredentials {

@@ -14,6 +14,18 @@ const DB_KEY = 'bili-music-desktop-v1';
 const SCHEMA_VERSION = 2;
 const QUALITY_VALUES = ['auto', 'standard', 'low'];
 
+// 与服务端 lib/bili.ts 的 BVID_RE 保持一致。
+// 畸形 bvid 一旦进到本地数据，前端拼 CSS 选择器时会抛 SyntaxError，整条渲染链路中断、视图空白。
+const BVID_RE = /^BV[0-9A-Za-z]{10}$/;
+
+/**
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+function isBvid(v) {
+  return typeof v === 'string' && BVID_RE.test(v);
+}
+
 // 存储桥：只有 Electron 主页面的 preload 会提供，托盘弹窗没有。
 // 变量名不能叫 bridge：app.js 顶层已有同名 const，两个普通脚本共享全局词法环境，
 // 重复声明会让后加载的那个脚本整个不执行。
@@ -36,9 +48,7 @@ const defaultDB = () => ({
     quality: 'auto',
     volume: 0.8,
     loop: 'list',
-    lastAlbum: 'default',
   },
-  stats: { totalPlayed: 0 },
 });
 
 /**
@@ -60,9 +70,14 @@ function migrate(input) {
   if (!Array.isArray(db.liked)) db.liked = [];
   if (!Array.isArray(db.history)) db.history = [];
   if (!Array.isArray(db.savedPlaylists)) db.savedPlaylists = [];
-  if (!db.stats || typeof db.stats !== 'object') db.stats = { ...base.stats };
   db.settings = { ...base.settings, ...(db.settings || {}) };
   if (!QUALITY_VALUES.includes(db.settings.quality)) db.settings.quality = 'auto';
+  // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
+  // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
+  // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。
+  const loose = /** @type {Record<string, any>} */ (db);
+  delete loose.stats;
+  delete loose.settings.lastAlbum;
   db.version = SCHEMA_VERSION;
   return db;
 }
@@ -92,6 +107,33 @@ function readFromLocalStorage() {
 }
 
 /** @returns {StoreDb} */
+/**
+ * 清洗数据里的畸形 bvid。文件加载与导入都走这里，本地数据因此永远不会带畸形值。
+ * @param {StoreDb} target
+ * @returns {number} 被丢弃的条目数
+ */
+function sanitizeDb(target) {
+  let dropped = 0;
+  /** @param {any} list */
+  const keepTracks = (list) => (Array.isArray(list) ? list : []).filter((t) => {
+    if (t && isBvid(t.bvid)) return true;
+    dropped++;
+    return false;
+  });
+  target.albums = (Array.isArray(target.albums) ? target.albums : []).map((a) => ({
+    ...a,
+    tracks: keepTracks(a && a.tracks),
+  }));
+  target.liked = keepTracks(target.liked);
+  target.history = keepTracks(target.history);
+  target.savedPlaylists = (Array.isArray(target.savedPlaylists) ? target.savedPlaylists : []).filter((p) => {
+    if (p && isBvid(p.seedBvid)) return true;
+    dropped++;
+    return false;
+  });
+  return dropped;
+}
+
 function loadDB() {
   if (db) return db;
   let source = 'file';
@@ -102,6 +144,7 @@ function loadDB() {
     source = raw ? 'localStorage' : 'empty';
   }
   db = migrate(raw);
+  sanitizeDb(db);
   if (useFile && source !== 'file') pendingWrite();
   return db;
 }
@@ -175,14 +218,14 @@ function mergeDb(base, incoming) {
       || albums.find((a) => a.name === inc.name);
     if (target) {
       for (const t of inc.tracks) {
-        if (!t || !t.bvid) continue;
+        if (!t || !isBvid(t.bvid)) continue;
         if (!target.tracks.some((x) => x.bvid === t.bvid)) target.tracks.push(normalize(t));
       }
     } else {
       albums.push({
         id: uid(),
         name: inc.name || '导入的专辑',
-        tracks: inc.tracks.filter((t) => t && t.bvid).map(normalize),
+        tracks: inc.tracks.filter((t) => t && isBvid(t.bvid)).map(normalize),
         createdAt: inc.createdAt || Date.now(),
       });
     }
@@ -193,7 +236,7 @@ function mergeDb(base, incoming) {
     const seen = new Set(a.map((t) => t.bvid));
     const out = [...a];
     for (const t of b) {
-      if (!t || !t.bvid || seen.has(t.bvid)) continue;
+      if (!t || !isBvid(t.bvid) || seen.has(t.bvid)) continue;
       seen.add(t.bvid);
       out.push(t);
     }
@@ -219,11 +262,8 @@ function mergeDb(base, incoming) {
     liked: unionByBvid(base.liked, incoming.liked),
     history,
     savedPlaylists,
-    // 音质、音量、循环、上次专辑与登录态都保持本机
+    // 音质、音量、循环与登录态都保持本机
     settings: { ...base.settings },
-    stats: {
-      totalPlayed: Math.max(base.stats?.totalPlayed || 0, incoming.stats?.totalPlayed || 0),
-    },
   };
 }
 
@@ -273,12 +313,12 @@ const Store = {
   deleteAlbum(id) {
     if (id === 'default') return false;
     this.db.albums = this.db.albums.filter((a) => a.id !== id);
-    if (this.db.settings.lastAlbum === id) this.db.settings.lastAlbum = 'default';
     saveDB();
     return true;
   },
 
   addToAlbum(albumId, track) {
+    if (!isBvid(track && track.bvid)) return false;
     const album = this.getAlbum(albumId);
     if (!album) return false;
     if (album.tracks.some((t) => t.bvid === track.bvid)) return false;
@@ -307,6 +347,7 @@ const Store = {
   isLiked(bvid) { return this.db.liked.some((t) => t.bvid === bvid); },
 
   toggleLike(track) {
+    if (!isBvid(track && track.bvid)) return false;
     if (this.isLiked(track.bvid)) {
       this.db.liked = this.db.liked.filter((t) => t.bvid !== track.bvid);
       saveDB();
@@ -322,11 +363,11 @@ const Store = {
   getHistory() { return this.db.history; },
 
   addHistory(track) {
+    if (!isBvid(track && track.bvid)) return;
     const item = { ...normalize(track), playedAt: Date.now() };
     this.db.history = this.db.history.filter((t) => t.bvid !== track.bvid);
     this.db.history.unshift(item);
     if (this.db.history.length > 500) this.db.history.length = 500;
-    this.db.stats.totalPlayed = (this.db.stats.totalPlayed || 0) + 1;
     saveDB();
   },
 
@@ -383,9 +424,11 @@ const Store = {
   },
 
   // mode: 'replace' 整体覆盖（默认）；'merge' 与本机数据合并，只并入业务数据。
+  // 返回 { ok, dropped }：dropped 是因 bvid 格式不合法被丢弃的条目数，界面要如实告诉用户。
   importData(json, mode = 'replace') {
     const parsed = migrate(JSON.parse(json));
     if (!parsed.albums || !Array.isArray(parsed.albums)) throw new Error('文件格式不正确');
+    const dropped = sanitizeDb(parsed);
     const base = db || defaultDB();
     if (mode === 'merge') {
       setDb(mergeDb(base, parsed));
@@ -395,7 +438,7 @@ const Store = {
       setDb(parsed);
     }
     saveDB();
-    return true;
+    return { ok: true, dropped };
   },
 
   // ---------- 本地检索 ----------
