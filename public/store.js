@@ -12,12 +12,20 @@
 // v1（无 version）→ v2：补 savedPlaylists，音质枚举 normal/high 折叠为 auto。
 // v2 → v3：补 playStats / disliked / settings.feedOrder，并从 history 反推一次初始统计。
 const DB_KEY = 'bili-music-desktop-v1';
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const QUALITY_VALUES = ['auto', 'standard', 'low'];
 const FEED_ORDER_VALUES = ['foryou', 'totalrank', 'pubdate', 'click'];
 // 倍速只给固定档位：白名单之外的任何值（0.5、"1.5"、null）一律折回 1，
 // 免得导入的备份或手改的文件把播放速率带成不可预期的数字。
 const RATE_VALUES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+
+// 断点续播：15 秒起记、不到 60 秒的短视频不记、进度过 90% 视为听完。
+// 上限 200 条按最后写入时间淘汰，整表约 12 KB。
+const RESUME_KEY_RE = /^BV[0-9A-Za-z]{10}:\d+$/;
+const RESUME_MIN_SEC = 15;
+const RESUME_MIN_DUR = 60;
+const RESUME_MAX_RATIO = 0.9;
+const RESUME_MAX = 200;
 
 // 与服务端 lib/bili.ts 的 BVID_RE 保持一致。
 // 畸形 bvid 一旦进到本地数据，前端拼 CSS 选择器时会抛 SyntaxError，整条渲染链路中断、视图空白。
@@ -60,7 +68,11 @@ const defaultDB = () => ({
     skin: 'default',
     // 播放速度。只影响本地播放，不影响收听时长的统计口径（按内容秒计）。
     rate: 1,
+    // 断点续播：同一首再次播放时接着上次位置。
+    resume: true,
   },
+  // 断点续播位置：key 是「bvid:cid」，见 Store.resumeKey()。
+  resume: {},
 });
 
 /**
@@ -108,6 +120,11 @@ function migrate(input) {
   // v4 → v5：settings 增加 skin（当前皮肤 id），由下面合并设置时的兜底处理。
   // 皮肤可能已被删除，这里不校验是否存在，由页面在加载失败时回落到默认皮肤。
 
+  // v5 → v6：新增断点续播容器 resume，与 settings.resume 开关。
+  // 位置数据一律由下面的兜底与清洗处理：空对象、畸形 key、越界数值都会被丢掉，
+  // 所以这里只保证容器存在。
+  if (!db.resume || typeof db.resume !== 'object' || Array.isArray(db.resume)) db.resume = {};
+
   if (!Array.isArray(db.albums) || !db.albums.length) db.albums = base.albums;
   if (!Array.isArray(db.liked)) db.liked = [];
   if (!Array.isArray(db.history)) db.history = [];
@@ -120,6 +137,7 @@ function migrate(input) {
   if (typeof db.settings.shuffle !== 'boolean') db.settings.shuffle = false;
   if (typeof db.settings.skin !== 'string' || !db.settings.skin) db.settings.skin = 'default';
   if (typeof db.settings.rate !== 'number' || !RATE_VALUES.includes(db.settings.rate)) db.settings.rate = 1;
+  if (typeof db.settings.resume !== 'boolean') db.settings.resume = true;
   // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
   // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
   // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。
@@ -156,6 +174,21 @@ function readFromLocalStorage() {
 
 /** @returns {StoreDb} */
 /**
+ * 按最后写入时间截断到上限。resume 是「最近听过的 200 首」，不是全量账本。
+ * @param {{ [key: string]: ResumeEntry }} map
+ * @param {number} [limit]
+ * @returns {{ [key: string]: ResumeEntry }}
+ */
+function capResume(map, limit = RESUME_MAX) {
+  const keys = Object.keys(map);
+  if (keys.length <= limit) return map;
+  /** @type {{ [key: string]: ResumeEntry }} */
+  const kept = {};
+  for (const k of keys.sort((a, b) => (map[b].at || 0) - (map[a].at || 0)).slice(0, limit)) kept[k] = map[k];
+  return kept;
+}
+
+/**
  * 清洗数据里的畸形 bvid。文件加载与导入都走这里，本地数据因此永远不会带畸形值。
  * @param {StoreDb} target
  * @returns {number} 被丢弃的条目数
@@ -190,6 +223,20 @@ function sanitizeDb(target) {
     dropped++;
     return false;
   });
+  // 续播位置：key 会被拼进对象索引，数值会直接赋给 currentTime。
+  // 畸形 key、负数、超过总时长的位置一律丢，不容忍半截数据。
+  const resume = (target.resume && typeof target.resume === 'object' && !Array.isArray(target.resume))
+    ? target.resume : {};
+  for (const key of Object.keys(resume)) {
+    const e = resume[key];
+    if (!RESUME_KEY_RE.test(key) || !e
+      || !Number.isFinite(e.t) || !Number.isFinite(e.dur) || !Number.isFinite(e.at)
+      || e.t <= 0 || e.dur < RESUME_MIN_DUR || e.t >= e.dur) {
+      delete resume[key];
+      dropped++;
+    }
+  }
+  target.resume = capResume(resume);
   return dropped;
 }
 
@@ -334,6 +381,14 @@ function mergeDb(base, incoming) {
 
   const disliked = [...new Set([...(base.disliked || []), ...(incoming.disliked || [])])];
 
+  // 续播位置按 at 取较新的一条：同一首在两台设备上都听过，留最近那次的位置。
+  const resume = { ...(base.resume || {}) };
+  for (const [key, inc] of Object.entries(incoming.resume || {})) {
+    if (!RESUME_KEY_RE.test(key) || !inc || !Number.isFinite(inc.t) || !Number.isFinite(inc.at)) continue;
+    const cur = resume[key];
+    if (!cur || inc.at > cur.at) resume[key] = { t: inc.t, dur: inc.dur, at: inc.at };
+  }
+
   return {
     ...base,
     version: SCHEMA_VERSION,
@@ -343,6 +398,7 @@ function mergeDb(base, incoming) {
     savedPlaylists,
     playStats,
     disliked,
+    resume,
     // 音质、音量、循环与登录态都保持本机
     settings: { ...base.settings },
   };
@@ -606,6 +662,75 @@ const Store = {
     this.db.settings.rate = v;
     saveDB();
     return v;
+  },
+
+  // ---------- 断点续播 ----------
+
+  /**
+   * 续播键：bvid + cid。分 P 歌单里同一 bvid 的不同 P 必须分开记 ——
+   * history/playStats 目前只按 bvid 唯一，这里不能跟着错。
+   * @param {any} track
+   * @returns {string}
+   */
+  resumeKey(track) {
+    if (!track || !isBvid(track.bvid)) return '';
+    const cid = track.cid == null || track.cid === '' ? '0' : String(track.cid).replace(/[^\d]/g, '');
+    return `${track.bvid}:${cid || '0'}`;
+  },
+
+  /**
+   * 这个位置值不值得续播：至少 15 秒、总时长 60 秒以上、没到结尾 90%。
+   * @param {number} t
+   * @param {number} dur
+   * @returns {boolean}
+   */
+  shouldResume(t, dur) {
+    const pos = Number(t);
+    const total = Number(dur);
+    if (!Number.isFinite(pos) || !Number.isFinite(total)) return false;
+    if (total < RESUME_MIN_DUR || pos < RESUME_MIN_SEC) return false;
+    return pos <= total * RESUME_MAX_RATIO;
+  },
+
+  /**
+   * 这个位置值不值得写盘。
+   * @param {number} t
+   * @param {number} dur
+   * @returns {boolean}
+   */
+  shouldRecord(t, dur) {
+    const pos = Number(t);
+    const total = Number(dur);
+    if (!Number.isFinite(pos) || !Number.isFinite(total)) return false;
+    return total >= RESUME_MIN_DUR && pos >= RESUME_MIN_SEC && pos < total;
+  },
+
+  /** @param {string} key @returns {ResumeEntry | null} */
+  getResume(key) {
+    if (!RESUME_KEY_RE.test(key)) return null;
+    return this.db.resume[key] || null;
+  },
+
+  /**
+   * 写一个续播位置。超出上限按最后写入时间淘汰。
+   * @param {string} key @param {number} t @param {number} dur
+   * @returns {boolean}
+   */
+  setResume(key, t, dur) {
+    if (!RESUME_KEY_RE.test(key) || !this.shouldRecord(t, dur)) return false;
+    this.db.resume[key] = { t: Math.floor(Number(t)), dur: Math.floor(Number(dur)), at: Date.now() };
+    this.db.resume = capResume(this.db.resume);
+    saveDB();
+    return true;
+  },
+
+  /** @param {string} key */
+  deleteResume(key) {
+    if (!RESUME_KEY_RE.test(key)) return false;
+    if (!this.db.resume[key]) return false;
+    delete this.db.resume[key];
+    saveDB();
+    return true;
   },
 
   // ---------- 导入导出 ----------

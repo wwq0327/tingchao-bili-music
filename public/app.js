@@ -81,6 +81,23 @@ function toast(msg, error = false, ms = 2600) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
+// 带按钮的 toast：断点续播的「从头听」需要一个可点的操作，普通 toast 只有文字。
+/** @param {string} msg @param {string} label @param {() => void} onAction @param {number} [ms] */
+function toastAction(msg, label, onAction, ms = 4200) {
+  const el = $('toast');
+  el.textContent = msg;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'toast-action';
+  btn.textContent = label;
+  btn.addEventListener('click', () => { el.classList.add('hidden'); onAction(); });
+  el.appendChild(btn);
+  el.classList.remove('hidden');
+  el.classList.remove('error');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
 async function unwrap(res) {
   let data = null;
   try { data = await res.json(); } catch { data = null; }
@@ -1176,6 +1193,7 @@ function setPlayIcon(playing) {
 // 「稍后点播放键重试」的提示也就落空（audio.src 仍是旧地址、audio.error 为 null）。
 // 用 removeAttribute + load() 回到空态：不能写 audio.src = ''，那会被解析成文档地址并触发 error 事件。
 function stopAudio() {
+  captureResume(true); // 先记位置：下一行就把 src 清掉，进度随之归零
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
@@ -1223,6 +1241,60 @@ function cycleRate() {
   const cur = Number(Store.getSetting('rate')) || 1;
   const i = RATE_STEPS.indexOf(cur);
   setRate(RATE_STEPS[(i + 1) % RATE_STEPS.length]);
+}
+
+// ---------- 断点续播 ----------
+// 位置存进 Store.db.resume，key 是 bvid:cid（同一视频的不同分 P 分别记）。
+// 本次会话内恢复过的键记进 resumedOnce：切回来再播不重复弹提示。
+const RESUME_WRITE_GAP_SEC = 15;
+let resumeWriteAt = 0;
+const resumedOnce = new Set();
+
+function resumeEnabled() {
+  return Store.getSetting('resume') !== false;
+}
+
+/** 把当前位置写进库。force 用于暂停 / 切歌 / 退出这些「之后可能不再有 timeupdate」的时刻。 */
+function captureResume(force = false) {
+  if (!resumeEnabled() || !state.current || !audio.src) return;
+  const key = Store.resumeKey(state.current);
+  if (!key) return;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0
+    ? audio.duration : Number(state.current.duration) || 0;
+  const t = audio.currentTime;
+  if (!Store.shouldRecord(t, dur)) return;
+  if (!force && Math.abs(t - resumeWriteAt) < RESUME_WRITE_GAP_SEC) return;
+  resumeWriteAt = t;
+  Store.setResume(key, t, dur);
+}
+
+/** 开始播某一首时判断要不要续播；元数据还没到时先挂起，等 loadedmetadata 再跳。 */
+function queueResume(track) {
+  if (!resumeEnabled()) return;
+  const key = Store.resumeKey(track);
+  if (!key || resumedOnce.has(key)) return;
+  const saved = Store.getResume(key);
+  if (!saved) return;
+  if (!Store.shouldResume(saved.t, saved.dur)) { Store.deleteResume(key); return; }
+  if (audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0) {
+    applyPendingResume({ t: saved.t, key });
+    return;
+  }
+  state.pendingResume = { t: saved.t, key };
+}
+
+/** @param {{ t: number, key: string } | null} [pending] */
+function applyPendingResume(pending = state.pendingResume || null) {
+  if (!pending) return;
+  state.pendingResume = null;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+  if (!dur) return;
+  const t = Math.min(pending.t, Math.max(0, dur - 1));
+  if (!Store.shouldResume(t, dur)) return;
+  audio.currentTime = t;
+  resumedOnce.add(pending.key);
+  resumeWriteAt = t;
+  toastAction(`从 ${fmtTime(t)} 继续播放`, '从头听', () => { audio.currentTime = 0; resumeWriteAt = 0; });
 }
 
 // ---------- 播放统计（个性化推荐的信号） ----------
@@ -1277,6 +1349,7 @@ async function playIndex(i, manual = true) {
     await startAudio(data, seq);
     if (seq !== playSeq) return;
     if (!state.current.cid && data.cid) state.current.cid = data.cid;
+    queueResume(state.current);
     setBitrate(data);
     loadChapters(track.bvid, data.cid);
     Store.addHistory(track);
@@ -1496,10 +1569,12 @@ if (isElectron && bridge && bridge.onTrayCommand) {
 
 audio.addEventListener('play', () => { setPlayIcon(true); reportTraySoon(); });
 audio.addEventListener('playing', () => { state.skipCount = 0; reportTraySoon(); });
-audio.addEventListener('pause', () => { setPlayIcon(false); reportTraySoon(); flushListen(); });
+audio.addEventListener('pause', () => { setPlayIcon(false); reportTraySoon(); flushListen(); captureResume(true); });
 audio.addEventListener('ended', () => {
   const bvid = state.current?.bvid || '';
   if (bvid) Store.recordFinish(bvid);
+  const rkey = state.current ? Store.resumeKey(state.current) : '';
+  if (rkey) Store.deleteResume(rkey);
   flushListen();
   // 「播完当前这首」：这首已经放完，不再切下一首。
   if (sleepTimer.mode === 'track') { clearSleepTimer(); toast('定时关闭：已暂停播放'); return; }
@@ -1608,6 +1683,7 @@ audio.addEventListener('loadedmetadata', () => {
     audio.currentTime = Math.min(state.pendingSeek, Math.max(0, audio.duration - 1));
     state.pendingSeek = null;
   }
+  applyPendingResume();
   renderTicks();
   reportTraySoon();
 });
@@ -1645,6 +1721,7 @@ audio.addEventListener('timeupdate', () => {
   }
   listenLast = audio.currentTime;
   if (listenPending >= LISTEN_FLUSH_SEC) flushListen();
+  captureResume(false);
 });
 
 // ---------- 事件绑定 ----------
@@ -1851,6 +1928,10 @@ $('rateBtn').addEventListener('click', (e) => {
   cycleRate();
 });
 $('rateSelect').addEventListener('change', (e) => setRate(Number(e.target.value)));
+$('resumeToggle').addEventListener('change', (e) => {
+  Store.setSetting('resume', Boolean(e.target.checked));
+  toast(e.target.checked ? '断点续播已开启' : '断点续播已关闭');
+});
 function applyLoop() {
   const map = { list: ['repeat', '列表循环'], single: ['repeat-1', '单曲循环'], none: ['repeat-off', '不循环'] };
   const [ic, label] = map[state.loop] || map.list;
@@ -2502,10 +2583,18 @@ $('feedOrder').value = Store.getSetting('feedOrder') || 'foryou';
 applyLoop();
 applyShuffle();
 applyRate();
+$('resumeToggle').checked = Store.getSetting('resume') !== false;
 const vol = Store.getSetting('volume');
 audio.volume = typeof vol === 'number' ? vol : 0.8;
 $('volume').value = Math.round(audio.volume * 100);
 renderSubNav();
+
+// 退出前把防抖窗口内的位置与数据送出去：pagehide 覆盖真正常见的退出路径，
+// visibilitychange 兜住「窗口被隐藏后系统回收」这一路。
+window.addEventListener('pagehide', () => { captureResume(true); Store.flushNow(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { captureResume(true); Store.flushNow(); }
+});
 
 (async () => {
   await fetchSkins().catch(() => {}); // 先定皮肤再画首页，避免启动时先闪一下默认配色

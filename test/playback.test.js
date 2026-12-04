@@ -69,3 +69,85 @@ test('setRate 只接受白名单值', () => {
   assert.equal(Store.getSetting('rate'), 1.75);
   assert.equal(Store.setRate(NaN), 1);
 });
+
+
+test('v5 → v6：补出续播容器与开关，版本号前进', () => {
+  const seed = baseDb(5);
+  delete seed.settings.rate;
+  const { Store } = loadStore(seed);
+  assert.equal(plain(Store.db.version), 6);
+  assert.deepEqual(plain(Store.db.resume), {});
+  assert.equal(Store.getSetting('resume'), true);
+});
+
+test('resumeKey 用 bvid:cid 区分分 P，缺 cid 记 0', () => {
+  const { Store } = loadStore(baseDb(6));
+  assert.equal(Store.resumeKey({ bvid: 'BV1xx411c7mD', cid: 123 }), 'BV1xx411c7mD:123');
+  assert.equal(Store.resumeKey({ bvid: 'BV1xx411c7mD', cid: '123' }), 'BV1xx411c7mD:123');
+  assert.equal(Store.resumeKey({ bvid: 'BV1xx411c7mD' }), 'BV1xx411c7mD:0');
+  assert.equal(Store.resumeKey({ bvid: 'bad' }), '');
+  assert.equal(Store.resumeKey(null), '');
+});
+
+test('shouldResume 边界：15 秒起、60 秒起算、90% 封顶', () => {
+  const { Store } = loadStore(baseDb(6));
+  assert.equal(Store.shouldResume(14, 300), false);
+  assert.equal(Store.shouldResume(15, 300), true);
+  assert.equal(Store.shouldResume(20, 59), false);
+  assert.equal(Store.shouldResume(20, 60), true);
+  assert.equal(Store.shouldResume(270, 300), true);   // 正好 90%
+  assert.equal(Store.shouldResume(271, 300), false);  // 越界
+  assert.equal(Store.shouldResume(NaN, 300), false);
+});
+
+test('shouldRecord 不记太短与已播完的位置', () => {
+  const { Store } = loadStore(baseDb(6));
+  assert.equal(Store.shouldRecord(14, 100), false);
+  assert.equal(Store.shouldRecord(15, 59), false);
+  assert.equal(Store.shouldRecord(15, 60), true);
+  assert.equal(Store.shouldRecord(100, 100), false);
+});
+
+test('setResume 写入、读取、删除，非法 key 一律拒绝', () => {
+  const { Store } = loadStore(baseDb(6));
+  const key = 'BV1xx411c7mD:0';
+  assert.equal(Store.setResume(key, 30, 120), true);
+  assert.deepEqual(plain(Store.getResume(key)).t, 30);
+  assert.equal(Store.getResume('BV1xx411c7mD:abc'), null);
+  assert.equal(Store.deleteResume(key), true);
+  assert.equal(Store.getResume(key), null);
+});
+
+test('setResume 最多留 200 条', () => {
+  const { Store } = loadStore(baseDb(6));
+  for (let i = 0; i < 205; i++) {
+    // bvid 固定 10 位：BV + '1' + 9 位 base36
+    const bvid = `BV1${i.toString(36).padStart(9, '0')}`;
+    Store.setResume(`${bvid}:0`, 20, 100);
+  }
+  assert.equal(Object.keys(plain(Store.db.resume)).length, 200);
+});
+
+test('加载时清掉畸形续播条目', () => {
+  const seed = baseDb(6);
+  seed.resume = {
+    'BV1xx411c7mD:0': { t: 30, dur: 100, at: 1 },
+    'BV1xx411c7mD:abc': { t: 30, dur: 100, at: 1 },
+    'bad:0': { t: 30, dur: 100, at: 1 },
+    'BV1xx411c7mD:1': { t: -5, dur: 100, at: 1 },
+    'BV1xx411c7mD:2': { t: 500, dur: 100, at: 1 },
+    'BV1xx411c7mD:3': { t: 30, dur: 20, at: 1 },
+  };
+  const { Store } = loadStore(seed);
+  assert.deepEqual(Object.keys(plain(Store.db.resume)), ['BV1xx411c7mD:0']);
+});
+
+test('合并导入时续播位置取 at 较新的一条', () => {
+  const { Store } = loadStore(baseDb(6));
+  const key = 'BV1xx411c7mD:0';
+  Store.setResume(key, 30, 100);
+  const incoming = baseDb(6);
+  incoming.resume = { [key]: { t: 55, dur: 100, at: Date.now() + 1000 } };
+  Store.importData(JSON.stringify(incoming), 'merge');
+  assert.equal(plain(Store.getResume(key)).t, 55);
+});

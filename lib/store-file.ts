@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const SAVE_DEBOUNCE_MS = 300;
@@ -50,6 +50,8 @@ const defaultSettings = (): StoreSettings => ({
   feedOrder: 'foryou',
   shuffle: false,
   skin: 'default',
+  rate: 1,
+  resume: true,
 });
 
 const defaultLibrary = (): StoreDb => ({
@@ -60,6 +62,7 @@ const defaultLibrary = (): StoreDb => ({
   savedPlaylists: [],
   playStats: {},
   disliked: [],
+  resume: {},
   settings: defaultSettings(),
 });
 
@@ -170,6 +173,7 @@ export function createStorage(options: StorageOptions): Storage {
     if (!Array.isArray(merged.savedPlaylists)) merged.savedPlaylists = [];
     if (!isPlainObject(merged.playStats)) merged.playStats = {};
     if (!Array.isArray(merged.disliked)) merged.disliked = [];
+    if (!isPlainObject(merged.resume)) merged.resume = {};
     if (typeof merged.settings.feedOrder !== 'string') merged.settings.feedOrder = 'foryou';
     if (typeof merged.settings.shuffle !== 'boolean') merged.settings.shuffle = false;
     if (typeof merged.settings.skin !== 'string' || !merged.settings.skin) merged.settings.skin = 'default';

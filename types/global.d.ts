@@ -86,6 +86,8 @@ declare global {
     skin?: string;
     /** 播放速度倍率；白名单 0.75/1/1.25/1.5/1.75/2。 */
     rate?: number;
+    /** 断点续播开关；默认 true。 */
+    resume?: boolean;
   }
 
   /** 设置页里的一款皮肤。 */
@@ -119,6 +121,13 @@ declare global {
     lastPlayedAt: number;
   }
 
+  /** 一首的断点续播位置。schema v6 新增。 */
+  interface ResumeEntry {
+    t: number;
+    dur: number;
+    at: number;
+  }
+
   interface StoreAlbum {
     id: string;
     name: string;
@@ -136,6 +145,8 @@ declare global {
     playStats: { [bvid: string]: PlayStat };
     /** 负反馈 bvid 列表。schema v3 新增。 */
     disliked: string[];
+    /** bvid:cid → 续播位置。schema v6 新增。 */
+    resume: { [key: string]: ResumeEntry };
     settings: StoreSettings;
   }
 
@@ -264,6 +275,8 @@ declare global {
     loop: string;
     audioRetried: boolean;
     pendingSeek: number | null;
+    /** 音轨元数据到齐后要跳到的续播位置。 */
+    pendingResume?: { t: number; key: string } | null;
     skipCount: number;
   }
 
