@@ -50,7 +50,9 @@ npm run dist:win     # NSIS 安装包（x64）
 npm run dist:mac     # dmg
 ```
 
-打包配置在 `package.json` 的 `build` 段（appId `com.wwq0327.tingchao`，产物名 `tingchao-<版本>-<系统>-<架构>`）。首次打包需要联网下载 electron-builder 资源；`release/` 已被 git 忽略。代码签名、公证与自动更新尚未配置。
+打包配置在 `package.json` 的 `build` 段（appId `com.wwq0327.tingchao`，产物名 `tingchao-<版本>-<系统>-<架构>`）。`release/` 已被 git 忽略。代码签名、公证与自动更新尚未配置。
+
+Linux 上更稳的做法是用脚本打包：`scripts/pack-linux.sh`（`dir` 只出目录，不带参数出 AppImage + deb）。它会跳过 electron-builder 下载 Electron 的那一步，改用 `node_modules/electron/dist` 或缓存 zip 解压出的本地副本，通过 `-c.electronDist` 指过去——网络受限时 `npm run pack` 会卡在 `downloaded label=electron progress=100%` 后不动。Windows 安装包需要在 Windows 上打（Linux 交叉打包需要 wine）。
 
 ### Linux 桌面入口（仅 Linux 需要）
 

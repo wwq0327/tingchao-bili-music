@@ -65,7 +65,8 @@
           "Categories": "AudioVideo;Audio;Player;",
           "StartupWMClass": "tingchao-bili-music"
         }
-      }
+      },
+      "syncDesktopName": true
     },
     "win": {
       "target": [
@@ -94,5 +95,6 @@
       "icon": "build/icon.icns",
       "category": "public.app-category.music"
     }
-  }
+  },
+  "desktopName": "tingchao-bili-music.desktop"
 }
