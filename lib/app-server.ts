@@ -395,7 +395,9 @@ export function createAppServer(options: AppServerOptions): http.Server {
         cookie,
       });
       const looksLikeAlbum = candidates.filter((c) => /合集|歌单|精选|专辑|连播|全\s*\d+\s*首|小时/.test(c.title));
-      const pool = (looksLikeAlbum.length >= 4 ? looksLikeAlbum : candidates).slice(0, 12);
+      // 探测池 8：切一次分类是 2 次搜索 + 这里每个候选一次 view 探测（4 并发），
+      // 池子越大上游请求放大越厉害。合集够用时 limit 仍能凑满，不够时推荐位少一两个。
+      const pool = (looksLikeAlbum.length >= 4 ? looksLikeAlbum : candidates).slice(0, 8);
       const probed = await mapLimit(pool, 4, (item) => probePlaylistCandidate(item, cookie));
       const { items: seasons, compilations } = splitProbeResults(probed);
       // 推荐位以真合集为主，拼盘最多补 2 个，排在合集之后，不混排。

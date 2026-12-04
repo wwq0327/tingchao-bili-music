@@ -1652,13 +1652,86 @@ $('clearHistoryBtn').addEventListener('click', () => {
   });
 });
 
+// ---------- 弹窗无障碍 ----------
+// 6 个弹窗的开关调用散落在 20 多处，这里用 MutationObserver 集中接管焦点管理，
+// 不必逐处改写。ESC 与 Tab 单独监听，与下面「弹窗打开时早退」的全局快捷键互不干扰。
+
+const modalStack = [];
+let modalReturnFocus = null;
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// offsetParent 为 null 的是不可见元素，让它们参与 Tab 循环会把焦点藏起来。
+function focusableIn(modal) {
+  const list = [...modal.querySelectorAll(FOCUSABLE)].filter((el) => /** @type {HTMLElement} */ (el).offsetParent !== null);
+  // 带 data-autofocus 的优先：导入与确认弹窗的第一个按钮是危险操作，初始焦点应落在「取消」。
+  const preferred = list.find((el) => el.hasAttribute('data-autofocus'));
+  return preferred ? [preferred, ...list.filter((el) => el !== preferred)] : list;
+}
+
+function closeImportModal() {
+  pendingImportText = '';
+  $('importModal').classList.add('hidden');
+}
+
+// ESC 与遮罩点击都不能一律 add('hidden')：各弹窗有副作用要清理。
+function closeTopModal(modal) {
+  if (modal.id === 'qrModal') { closeQrLogin(); return; }      // 必须停轮询并作废 seq
+  if (modal.id === 'confirmModal') { closeConfirm(); return; } // 必须丢掉待执行动作
+  if (modal.id === 'importModal') { closeImportModal(); return; }
+  modal.classList.add('hidden');
+}
+
+const modalObserver = new MutationObserver((records) => {
+  for (const r of records) {
+    const el = /** @type {HTMLElement} */ (r.target);
+    if (!el.classList.contains('modal')) continue;
+    const open = !el.classList.contains('hidden');
+    const at = modalStack.indexOf(el);
+    if (open && at === -1) {
+      if (!modalStack.length) modalReturnFocus = document.activeElement;
+      modalStack.push(el);
+      const first = focusableIn(el)[0];
+      if (first) /** @type {HTMLElement} */ (first).focus();
+    } else if (!open && at !== -1) {
+      modalStack.splice(at, 1);
+      if (!modalStack.length && modalReturnFocus) {
+        if (typeof /** @type {any} */ (modalReturnFocus).focus === 'function') {
+          /** @type {any} */ (modalReturnFocus).focus();
+        }
+        modalReturnFocus = null;
+      }
+    }
+  }
+});
+document.querySelectorAll('.modal').forEach((m) => modalObserver.observe(m, { attributes: true, attributeFilter: ['class'] }));
+
+document.addEventListener('keydown', (e) => {
+  const top = modalStack[modalStack.length - 1];
+  if (!top) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeTopModal(top);
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const list = focusableIn(top);
+  if (!list.length) return;
+  const first = /** @type {HTMLElement} */ (list[0]);
+  const last = /** @type {HTMLElement} */ (list[list.length - 1]);
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+});
+
 document.querySelectorAll('.modal').forEach((modal) => {
   modal.addEventListener('click', (e) => {
     if (e.target !== modal) return;
-    if (modal.id === 'qrModal') { closeQrLogin(); return; }
-    // 点遮罩关闭时也要丢掉待执行的确认动作，否则下次开框会误触发上一次的操作
-    if (modal.id === 'confirmModal') confirmAction = null;
-    modal.classList.add('hidden');
+    closeTopModal(/** @type {HTMLElement} */ (modal));
   });
 });
 

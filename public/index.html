@@ -213,9 +213,9 @@
   </main>
 </div>
 
-<div id="settingsModal" class="modal hidden">
+<div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
   <div class="modal-card wide">
-    <h2>设置与数据</h2>
+    <h2 id="settingsModalTitle">设置与数据</h2>
     <div class="settings-block">
       <label>B 站账号</label>
       <div id="loginBox" class="login-box"></div>
@@ -248,9 +248,9 @@
   </div>
 </div>
 
-<div id="qrModal" class="modal hidden">
+<div id="qrModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
   <div class="modal-card qr-card">
-    <h2>扫码登录 B 站</h2>
+    <h2 id="qrModalTitle">扫码登录 B 站</h2>
     <div id="qrStage" class="qr-stage"></div>
     <div id="qrStatus" class="qr-status">正在获取二维码...</div>
     <div class="modal-actions">
@@ -259,7 +259,7 @@
   </div>
 </div>
 
-<div id="albumModal" class="modal hidden">
+<div id="albumModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="albumModalTitle">
   <div class="modal-card">
     <h2 id="albumModalTitle">新建专辑</h2>
     <input id="albumNameInput" type="text" placeholder="专辑名称" maxlength="30">
@@ -271,9 +271,9 @@
   </div>
 </div>
 
-<div id="favModal" class="modal hidden">
+<div id="favModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="favModalTitle">
   <div class="modal-card">
-    <h2>收藏到专辑</h2>
+    <h2 id="favModalTitle">收藏到专辑</h2>
     <div id="favAlbumList" class="fav-album-list"></div>
     <div class="modal-actions">
       <button id="closeFavBtn" class="btn ghost">关闭</button>
@@ -281,25 +281,25 @@
   </div>
 </div>
 
-<div id="importModal" class="modal hidden">
+<div id="importModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
   <div class="modal-card">
-    <h2>导入数据</h2>
+    <h2 id="importModalTitle">导入数据</h2>
     <p class="hint" id="importSummary"></p>
     <p class="hint" id="importBackupNote"></p>
     <div class="modal-actions">
       <button id="replaceImportBtn" class="btn danger">覆盖导入</button>
-      <button id="cancelImportBtn" class="btn ghost">取消</button>
+      <button id="cancelImportBtn" class="btn ghost" data-autofocus>取消</button>
       <button id="mergeImportBtn" class="btn primary">合并导入</button>
     </div>
   </div>
 </div>
 
-<div id="confirmModal" class="modal hidden">
+<div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
   <div class="modal-card">
     <h2 id="confirmTitle">确认</h2>
     <p class="hint" id="confirmText"></p>
     <div class="modal-actions">
-      <button id="confirmCancelBtn" class="btn ghost">取消</button>
+      <button id="confirmCancelBtn" class="btn ghost" data-autofocus>取消</button>
       <button id="confirmOkBtn" class="btn danger">确认</button>
     </div>
   </div>

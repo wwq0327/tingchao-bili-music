@@ -8,6 +8,7 @@ import { createAppServer } from './lib/app-server';
 import { createStorage } from './lib/store-file';
 import { PUBLIC_DIR, launchStatusFile } from './lib/paths';
 import * as appLog from './lib/app-log';
+import { loadWindowState, saveWindowState, type WindowState } from './lib/window-state';
 
 // Linux 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
 // right-click 事件不派发、focus() 无法抢前台，导致托盘弹窗定位失效、右键无反应、
@@ -99,11 +100,21 @@ function createMainWindow(): void {
   const iconImage = loadPng(path.join(PUBLIC_DIR, 'icons', 'app-256.png'));
   const icon = iconImage.isEmpty() ? undefined : iconImage;
 
+  const MIN_WIDTH = 980;
+  const MIN_HEIGHT = 660;
+  // 记住用户摆好的位置与尺寸。读不到或读坏了 loadWindowState 会退回默认值。
+  const saved = loadWindowState(
+    app.getPath('userData'),
+    { width: 1280, height: 840, maximized: false },
+    { minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT },
+  );
+
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 980,
-    minHeight: 660,
+    width: saved.width,
+    height: saved.height,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     title: '听潮 · B 站音乐',
     icon,
     backgroundColor: '#f5f7fa',
@@ -123,8 +134,32 @@ function createMainWindow(): void {
   mainWindow.loadURL(`http://127.0.0.1:${serverPort}/`);
   // macOS 的菜单栏是全局的，隐藏会把应用菜单一起拿掉；Windows/Linux 才需要隐藏窗口菜单栏
   if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false);
-  // 首次创建时居中，避免由窗口管理器随意落位；后续显示保留用户手动调整的位置
-  mainWindow.center();
+  // 没有记住的位置时才居中，避免由窗口管理器随意落位
+  if (saved.x === undefined || saved.y === undefined) mainWindow.center();
+  if (saved.maximized) mainWindow.maximize();
+
+  // 位置尺寸变化防抖写盘。最大化时必须存 getNormalBounds()，否则恢复时会把满屏尺寸
+  // 当成普通尺寸，窗口就再也回不到用户调的大小了。
+  let stateTimer: NodeJS.Timeout | null = null;
+  const persistWindowState = (): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const b = mainWindow.getNormalBounds();
+    const next: WindowState = {
+      x: b.x, y: b.y, width: b.width, height: b.height,
+      maximized: mainWindow.isMaximized(),
+    };
+    saveWindowState(app.getPath('userData'), next);
+  };
+  const scheduleWindowState = (): void => {
+    if (stateTimer) clearTimeout(stateTimer);
+    stateTimer = setTimeout(persistWindowState, 400);
+  };
+  mainWindow.on('resize', scheduleWindowState);
+  mainWindow.on('move', scheduleWindowState);
+  mainWindow.on('maximize', scheduleWindowState);
+  mainWindow.on('unmaximize', scheduleWindowState);
+  // 退出前把防抖窗口里的最后一次改动落盘
+  app.on('before-quit', persistWindowState);
 
   mainWindow.webContents.on('did-finish-load', () => {
     writeStatus({ ok: true, port: serverPort, title: mainWindow?.getTitle(), time: new Date().toISOString() });
