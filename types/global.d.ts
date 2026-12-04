@@ -84,6 +84,8 @@ declare global {
     shuffle?: boolean;
     /** 当前皮肤 id；default 表示内置默认配色。 */
     skin?: string;
+    /** 播放速度倍率；白名单 0.75/1/1.25/1.5/1.75/2。 */
+    rate?: number;
   }
 
   /** 设置页里的一款皮肤。 */

@@ -15,6 +15,9 @@ const DB_KEY = 'bili-music-desktop-v1';
 const SCHEMA_VERSION = 5;
 const QUALITY_VALUES = ['auto', 'standard', 'low'];
 const FEED_ORDER_VALUES = ['foryou', 'totalrank', 'pubdate', 'click'];
+// 倍速只给固定档位：白名单之外的任何值（0.5、"1.5"、null）一律折回 1，
+// 免得导入的备份或手改的文件把播放速率带成不可预期的数字。
+const RATE_VALUES = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
 // 与服务端 lib/bili.ts 的 BVID_RE 保持一致。
 // 畸形 bvid 一旦进到本地数据，前端拼 CSS 选择器时会抛 SyntaxError，整条渲染链路中断、视图空白。
@@ -55,6 +58,8 @@ const defaultDB = () => ({
     feedOrder: 'foryou',
     shuffle: false,
     skin: 'default',
+    // 播放速度。只影响本地播放，不影响收听时长的统计口径（按内容秒计）。
+    rate: 1,
   },
 });
 
@@ -114,6 +119,7 @@ function migrate(input) {
   if (!FEED_ORDER_VALUES.includes(db.settings.feedOrder)) db.settings.feedOrder = 'foryou';
   if (typeof db.settings.shuffle !== 'boolean') db.settings.shuffle = false;
   if (typeof db.settings.skin !== 'string' || !db.settings.skin) db.settings.skin = 'default';
+  if (typeof db.settings.rate !== 'number' || !RATE_VALUES.includes(db.settings.rate)) db.settings.rate = 1;
   // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
   // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
   // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。
@@ -591,6 +597,15 @@ const Store = {
   setSetting(key, value) {
     this.db.settings[key] = value;
     saveDB();
+  },
+
+  // 倍速走白名单校验：非法值不写盘，界面也不会跟着乱。
+  /** @param {number} value @returns {number} */
+  setRate(value) {
+    const v = RATE_VALUES.includes(value) ? value : 1;
+    this.db.settings.rate = v;
+    saveDB();
+    return v;
   },
 
   // ---------- 导入导出 ----------

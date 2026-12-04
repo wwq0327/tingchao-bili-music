@@ -218,6 +218,7 @@
         <button id="sleepBtn" class="mode-btn" title="定时关闭" aria-pressed="false"><svg class="ic"><use href="#i-clock"/></svg><span>定时关闭</span></button>
         <button id="shuffleBtn" class="mode-btn" title="随机播放" aria-pressed="false"><svg class="ic"><use href="#i-shuffle"/></svg><span>随机播放</span></button>
         <button id="loopBtn" class="mode-btn" title="循环模式"><svg class="ic"><use href="#i-repeat"/></svg><span>列表循环</span></button>
+        <button id="rateBtn" class="mode-btn" title="播放速度 1.0x · 点击切换，Shift+点击恢复 1.0x" aria-pressed="false"><span>1.0x</span></button>
         <button id="muteBtn" class="pb-btn" title="静音"><svg class="ic"><use href="#i-volume"/></svg></button>
         <input id="volume" class="volume" type="range" min="0" max="100" value="80">
       </div>
@@ -239,6 +240,21 @@
           <button id="saveCookieBtn" class="btn ghost">保存 Cookie</button>
         </div>
       </details>
+    </div>
+    <div class="settings-block">
+      <label>播放</label>
+      <div class="setting-row">
+        <span class="setting-name">播放速度</span>
+        <select id="rateSelect" class="select-sm" title="播放速度">
+          <option value="0.75">0.75x</option>
+          <option value="1">1.0x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="1.75">1.75x</option>
+          <option value="2">2.0x</option>
+        </select>
+      </div>
+      <p class="hint">只影响本地播放，不影响收听时长的统计口径（按内容秒计算）。</p>
     </div>
     <div class="settings-block">
       <label>数据位置</label>

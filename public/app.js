@@ -1187,6 +1187,44 @@ function stopAudio() {
   setPlayIcon(false);
 }
 
+// ---------- 倍速 ----------
+// 档位与 store.js 的白名单一致；切换后立刻写盘，重启沿用。
+// src 变更后浏览器以 defaultPlaybackRate 为准，所以两个属性都要设。
+const RATE_STEPS = [0.75, 1, 1.25, 1.5, 1.75, 2];
+
+/** @param {number} v */
+function rateLabel(v) {
+  if (v === 1) return '1.0';
+  if (v === 2) return '2.0';
+  return String(v);
+}
+
+function applyRate() {
+  const v = Number(Store.getSetting('rate')) || 1;
+  audio.defaultPlaybackRate = v;
+  audio.playbackRate = v;
+  const btn = $('rateBtn');
+  btn.querySelector('span').textContent = `${rateLabel(v)}x`;
+  btn.classList.toggle('on', v !== 1);
+  btn.setAttribute('aria-pressed', v === 1 ? 'false' : 'true');
+  btn.title = `播放速度 ${rateLabel(v)}x · 点击切换，Shift+点击恢复 1.0x`;
+  const sel = $('rateSelect');
+  if (sel) sel.value = String(v);
+}
+
+/** @param {number} v @param {boolean} [silent] */
+function setRate(v, silent = false) {
+  const next = Store.setRate(v);
+  applyRate();
+  if (!silent) toast(next === 1 ? '播放速度：1.0x（原速）' : `播放速度：${rateLabel(next)}x`);
+}
+
+function cycleRate() {
+  const cur = Number(Store.getSetting('rate')) || 1;
+  const i = RATE_STEPS.indexOf(cur);
+  setRate(RATE_STEPS[(i + 1) % RATE_STEPS.length]);
+}
+
 // ---------- 播放统计（个性化推荐的信号） ----------
 // 听不够 15 秒就切走算「跳过」；收听时长每 10 秒批量落盘一次，避免每帧触发存储防抖。
 const SKIP_SECONDS = 15;
@@ -1268,6 +1306,8 @@ async function startAudio(data, seq) {
     throw e;
   }
   if (seq === playSeq) state.audioRetried = false;
+  // 每次换 src 后重设速率：新资源加载会回到 defaultPlaybackRate。
+  if (seq === playSeq) applyRate();
 }
 
 // 连续跳过上限：整张歌单都失效时不能无限循环下去。
@@ -1805,6 +1845,12 @@ function cycleLoop() {
   reportTraySoon();
 }
 $('loopBtn').addEventListener('click', cycleLoop);
+$('rateBtn').addEventListener('click', (e) => {
+  // Shift+点击直接回原速：比一路循环点回去快，也不占快捷键。
+  if (e.shiftKey) { setRate(1); return; }
+  cycleRate();
+});
+$('rateSelect').addEventListener('change', (e) => setRate(Number(e.target.value)));
 function applyLoop() {
   const map = { list: ['repeat', '列表循环'], single: ['repeat-1', '单曲循环'], none: ['repeat-off', '不循环'] };
   const [ic, label] = map[state.loop] || map.list;
@@ -2455,6 +2501,7 @@ $('quality').value = Store.getSetting('quality') || 'auto';
 $('feedOrder').value = Store.getSetting('feedOrder') || 'foryou';
 applyLoop();
 applyShuffle();
+applyRate();
 const vol = Store.getSetting('volume');
 audio.volume = typeof vol === 'number' ? vol : 0.8;
 $('volume').value = Math.round(audio.volume * 100);
