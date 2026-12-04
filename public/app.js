@@ -1386,6 +1386,7 @@ function collectTrayState() {
     quality: Store.getSetting('quality') || 'auto',
     loop: /** @type {TrayState['loop']} */ (state.loop),
     shuffle: state.shuffle,
+    sleepTimer: sleepTimer.mode === 'track' ? 'track' : sleepTimer.mode === 'minutes' ? sleepTimer.minutes : 0,
     queueLength: state.queue.length,
     view: state.view,
   };
@@ -1415,7 +1416,6 @@ function reportTrayTime() {
 
 const TODO_MESSAGES = {
   lyric: '歌词功能将在后续版本提供',
-  timer: '定时关闭将在后续版本提供',
 };
 
 // 托盘命令（系统原生菜单 / 主进程转发）：白名单分发到现有函数。网页版没有 bridge，整段不生效。
@@ -1438,6 +1438,7 @@ if (isElectron && bridge && bridge.onTrayCommand) {
       case 'mute': toggleMute(); break;
       case 'loop': cycleLoop(); break;
       case 'shuffle': toggleShuffle(); break;
+      case 'sleepTimer': setSleepTimer(cmd.value); break;
       case 'openView':
         if (cmd.value === 'liked' || cmd.value === 'discover') showView(cmd.value);
         break;
@@ -1459,8 +1460,106 @@ audio.addEventListener('ended', () => {
   const bvid = state.current?.bvid || '';
   if (bvid) Store.recordFinish(bvid);
   flushListen();
+  // 「播完当前这首」：这首已经放完，不再切下一首。
+  if (sleepTimer.mode === 'track') { clearSleepTimer(); toast('定时关闭：已暂停播放'); return; }
   nextTrack(false);
 });
+
+// ---------- 定时关闭 ----------
+// 按截止时刻判断而不是累减计时：窗口隐藏到托盘后定时器可能被浏览器延后，
+// 但只要再触发一次，对照截止时刻仍能得到正确结果。只在本次运行期间有效，不落盘。
+const sleepTimer = {
+  /** @type {'off' | 'minutes' | 'track'} */
+  mode: 'off',
+  deadline: 0,
+  minutes: 0,
+  ticker: /** @type {any} */ (null),
+};
+
+function sleepLeftSec() {
+  return Math.max(0, Math.ceil((sleepTimer.deadline - Date.now()) / 1000));
+}
+
+function applySleepTimer() {
+  const btn = $('sleepBtn');
+  let label = '定时关闭';
+  if (sleepTimer.mode === 'track') label = '播完本曲';
+  else if (sleepTimer.mode === 'minutes') {
+    const left = sleepLeftSec();
+    label = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+  }
+  btn.querySelector('span').textContent = label;
+  btn.classList.toggle('on', sleepTimer.mode !== 'off');
+  btn.setAttribute('aria-pressed', sleepTimer.mode === 'off' ? 'false' : 'true');
+  btn.title = sleepTimer.mode === 'off' ? '定时关闭' : `定时关闭：${label}（点击修改或取消）`;
+  for (const el of $('sleepOptions').querySelectorAll('[data-min]')) {
+    const v = el.dataset.min;
+    const active = (v === 'track' && sleepTimer.mode === 'track')
+      || (v !== 'track' && sleepTimer.mode === 'minutes' && sleepTimer.minutes === Number(v));
+    el.classList.toggle('on', active);
+  }
+  $('sleepOffBtn').disabled = sleepTimer.mode === 'off';
+  if (!$('sleepModal').classList.contains('hidden')) {
+    $('sleepStatus').textContent = sleepTimer.mode === 'off'
+      ? '到点后暂停播放。只在本次运行期间有效，重启后需要重新设置。'
+      : (sleepTimer.mode === 'track'
+        ? '当前这首播完后暂停。'
+        : `将在 ${sleepLeftSec() > 90 ? `${Math.ceil(sleepLeftSec() / 60)} 分钟` : `${sleepLeftSec()} 秒`}后暂停播放。`);
+  }
+}
+
+function tickSleepTimer() {
+  if (sleepTimer.mode !== 'minutes') return;
+  applySleepTimer();
+  if (sleepLeftSec() > 0) return;
+  clearSleepTimer();
+  audio.pause();
+  toast('定时关闭：已暂停播放');
+}
+
+/** value：分钟数（正整数）、'track'（播完当前这首）或 0（取消）。 */
+function setSleepTimer(value) {
+  clearInterval(sleepTimer.ticker);
+  sleepTimer.ticker = null;
+  if (value === 'track') {
+    sleepTimer.mode = 'track';
+    sleepTimer.minutes = 0;
+    sleepTimer.deadline = 0;
+  } else {
+    const minutes = Math.floor(Number(value));
+    if (!Number.isFinite(minutes) || minutes <= 0) { clearSleepTimer(); return; }
+    sleepTimer.mode = 'minutes';
+    sleepTimer.minutes = Math.min(minutes, 24 * 60);
+    sleepTimer.deadline = Date.now() + sleepTimer.minutes * 60000;
+    sleepTimer.ticker = setInterval(tickSleepTimer, 1000);
+  }
+  applySleepTimer();
+  $('sleepModal').classList.add('hidden');
+  toast(sleepTimer.mode === 'track' ? '定时关闭：播完当前这首' : `定时关闭：${sleepTimer.minutes} 分钟后暂停`);
+  reportTraySoon();
+}
+
+function clearSleepTimer(silent = false) {
+  clearInterval(sleepTimer.ticker);
+  sleepTimer.ticker = null;
+  const was = sleepTimer.mode !== 'off';
+  sleepTimer.mode = 'off'; sleepTimer.deadline = 0; sleepTimer.minutes = 0;
+  applySleepTimer();
+  reportTraySoon();
+  if (was && !silent) toast('已取消定时关闭');
+}
+
+$('sleepBtn').addEventListener('click', () => {
+  applySleepTimer();
+  $('sleepModal').classList.remove('hidden');
+});
+$('closeSleepBtn').addEventListener('click', () => $('sleepModal').classList.add('hidden'));
+$('sleepOffBtn').addEventListener('click', () => clearSleepTimer());
+$('sleepOptions').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-min]');
+  if (btn) setSleepTimer(btn.dataset.min === 'track' ? 'track' : Number(btn.dataset.min));
+});
+applySleepTimer();
 audio.addEventListener('seeked', reportTraySoon);
 audio.addEventListener('volumechange', reportTraySoon);
 audio.addEventListener('loadedmetadata', () => {

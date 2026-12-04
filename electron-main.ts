@@ -263,6 +263,7 @@ function buildContextMenu(): Electron.Menu {
   const vol = Math.round(Math.min(1, Math.max(0, Number(s.volume) || 0)) * 100);
   const loopLabels: Record<string, string> = { list: '列表循环', single: '单曲循环', none: '不循环' };
   const loopLabel = loopLabels[String(s.loop)] || '列表循环';
+  const sleepLabel = s.sleepTimer === 'track' ? '播完当前这首' : Number(s.sleepTimer) > 0 ? `${Number(s.sleepTimer)} 分钟` : '关';
   const title = [s.title, s.author].filter(Boolean).join(' - ').slice(0, 60);
 
   const template: MenuItemConstructorOptions[] = [
@@ -274,6 +275,17 @@ function buildContextMenu(): Electron.Menu {
     { type: 'separator' },
     { label: `循环：${loopLabel}`, click: menuRun('loop') },
     { label: s.shuffle ? '随机播放：开' : '随机播放：关', click: menuRun('shuffle') },
+    {
+      label: `定时关闭：${sleepLabel}`,
+      submenu: [
+        { label: '15 分钟', click: menuRun('sleepTimer', 15) },
+        { label: '30 分钟', click: menuRun('sleepTimer', 30) },
+        { label: '60 分钟', click: menuRun('sleepTimer', 60) },
+        { label: '播完当前这首', click: menuRun('sleepTimer', 'track') },
+        { type: 'separator' },
+        { label: '取消', click: menuRun('sleepTimer', 0) },
+      ],
+    },
     { label: muted ? '取消静音' : '静音', click: menuRun('mute') },
     {
       label: `音量：${vol}%`,
@@ -296,7 +308,7 @@ function buildContextMenu(): Electron.Menu {
 
 // 只有影响菜单文案的字段变化才重建；播放进度每秒上报不会触发。
 function menuSignature(s: Partial<TrayState>): string {
-  return [s.playing, s.muted, s.loop, Boolean(s.shuffle), Math.round((Number(s.volume) || 0) * 100), s.title, s.author].join('|');
+  return [s.playing, s.muted, s.loop, Boolean(s.shuffle), Math.round((Number(s.volume) || 0) * 100), s.title, s.author, s.sleepTimer].join('|');
 }
 
 function refreshContextMenu(force?: boolean): void {
@@ -413,6 +425,7 @@ function sanitizeState(payload: unknown): TrayState {
     quality: ['auto', 'standard', 'low'].includes(s.quality) ? s.quality : 'auto',
     loop: ['list', 'single', 'none'].includes(s.loop) ? s.loop : 'list',
     shuffle: Boolean(s.shuffle),
+    sleepTimer: s.sleepTimer === 'track' ? 'track' : Math.max(0, Math.floor(num(s.sleepTimer))),
     queueLength: Math.max(0, Math.floor(num(s.queueLength))),
     view: str(s.view, 20),
   };

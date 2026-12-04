@@ -215,6 +215,7 @@
         </div>
       </div>
       <div class="playbar-right">
+        <button id="sleepBtn" class="mode-btn" title="定时关闭" aria-pressed="false"><svg class="ic"><use href="#i-clock"/></svg><span>定时关闭</span></button>
         <button id="shuffleBtn" class="mode-btn" title="随机播放" aria-pressed="false"><svg class="ic"><use href="#i-shuffle"/></svg><span>随机播放</span></button>
         <button id="loopBtn" class="mode-btn" title="循环模式"><svg class="ic"><use href="#i-repeat"/></svg><span>列表循环</span></button>
         <button id="muteBtn" class="pb-btn" title="静音"><svg class="ic"><use href="#i-volume"/></svg></button>
@@ -316,6 +317,22 @@
   </div>
 </div>
 
+<div id="sleepModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sleepModalTitle">
+  <div class="modal-card">
+    <h2 id="sleepModalTitle">定时关闭</h2>
+    <p class="hint" id="sleepStatus">到点后暂停播放。只在本次运行期间有效，重启后需要重新设置。</p>
+    <div class="sleep-options" id="sleepOptions">
+      <button class="btn" data-min="15">15 分钟</button>
+      <button class="btn" data-min="30">30 分钟</button>
+      <button class="btn" data-min="60">60 分钟</button>
+      <button class="btn" data-min="track">播完当前这首</button>
+    </div>
+    <div class="modal-actions">
+      <button id="sleepOffBtn" class="btn ghost">取消定时</button>
+      <button id="closeSleepBtn" class="btn primary">关闭</button>
+    </div>
+  </div>
+</div>
 <div id="queueModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="queueModalTitle">
   <div class="modal-card queue-card">
     <h2 id="queueModalTitle">播放队列</h2>

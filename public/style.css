@@ -480,6 +480,9 @@ body:not(.electron) .win-controls { display: none; }
 .data-actions { display: flex; gap: 8px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .modal-actions .danger { margin-right: auto; }
+/* 定时关闭：几个固定时长，选中的高亮 */
+.sleep-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.sleep-options .btn { flex: 1 1 calc(50% - 4px); justify-content: center; }
 /* 播放队列面板：沿用曲目行的缩略图与文字层级，右侧多两个操作 */
 .modal-card.queue-card { width: min(660px, calc(100vw - 40px)); }
 .modal-card.queue-card h2 { margin-bottom: 6px; }

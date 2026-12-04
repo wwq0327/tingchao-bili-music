@@ -35,6 +35,8 @@ declare global {
     quality: 'auto' | 'standard' | 'low';
     loop: 'list' | 'single' | 'none';
     shuffle?: boolean;
+    /** 定时关闭：0 关闭；正整数为分钟数；'track' 为播完当前这首。 */
+    sleepTimer?: number | 'track';
     queueLength: number;
     view: string;
   }
