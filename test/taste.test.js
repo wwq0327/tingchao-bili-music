@@ -206,3 +206,55 @@ test('recommend 对畸形输入也安全', async () => {
   assert.equal(result.cold, true);
   assert.deepEqual(result.tracks, []);
 });
+
+// 下面这个用例把上游换成内存桩：只验证候选池的取用规则，不打网络。
+test('recommend 候选池：换一批排除已展示项、不重复打上游，不感兴趣即刻生效', async () => {
+  const bili = require(path.join(__dirname, '../dist/lib/bili.js'));
+  const orig = { getRelated: bili.getRelated, getSpaceVideos: bili.getSpaceVideos };
+  let calls = 0;
+  let round = 0;
+  bili.getRelated = async () => {
+    calls += 1;
+    return Array.from({ length: 30 }, (_, i) => ({
+      bvid: bvid(1000 + round * 100 + i), title: `候选 ${i}`, author: 'up1', mid: '100',
+      pic: '', duration: 200, views: 100, seasonId: 0, rcmdReason: '',
+    }));
+  };
+  bili.getSpaceVideos = async () => [];
+  try {
+    // 画像指纹只在这一个用例里出现，候选池不会和别的用例串用（缓存模块没有清空接口）。
+    const signals = warmSignals();
+    signals.stats = signals.stats.map((s) => ({ ...s, mid: '990001', author: 'pooltest' }));
+    const first = await taste.recommend(signals, { limit: 10, now: NOW });
+    assert.equal(first.tracks.length, 10);
+    const upstream = calls;
+    assert.ok(upstream > 0, '首次请求会打上游');
+
+    // 换一批：同一画像复用候选池，不出现已展示过的，也不再打上游
+    const shown = first.tracks.map((t) => t.bvid);
+    const second = await taste.recommend(signals, { limit: 10, now: NOW, exclude: shown });
+    assert.equal(second.tracks.length, 10);
+    assert.ok(second.tracks.every((t) => !shown.includes(t.bvid)), '不重复已展示项');
+    assert.equal(calls, upstream, '换一批不丢缓存、不重打上游');
+
+    // 畸形与超量的 exclude 被丢弃，不影响结果
+    const noisy = await taste.recommend(signals, { limit: 10, now: NOW, exclude: ['', 'x', ...shown] });
+    assert.deepEqual(noisy.tracks.map((t) => t.bvid), second.tracks.map((t) => t.bvid));
+
+    // 不感兴趣：池子已缓存，但取用时仍然过滤掉
+    const hated = second.tracks[0].bvid;
+    const third = await taste.recommend({ ...signals, disliked: [hated] }, { limit: 10, now: NOW, exclude: shown });
+    assert.ok(third.tracks.every((t) => t.bvid !== hated), '不感兴趣的不再出现');
+    assert.equal(calls, upstream);
+
+    // 把整池都排除完：丢掉池子重新取一次，related 自带随机性，拿到新的一批
+    round += 1;
+    const all = [...shown, ...second.tracks.map((t) => t.bvid), ...(await taste.recommend(signals, { limit: 40, now: NOW })).tracks.map((t) => t.bvid)];
+    const fourth = await taste.recommend(signals, { limit: 10, now: NOW, exclude: [...new Set(all)] });
+    assert.equal(fourth.tracks.length, 10, '池子掏空后重新取');
+    assert.ok(fourth.tracks.every((t) => !all.includes(t.bvid)));
+    assert.ok(calls > upstream, '只有掏空时才重打上游');
+  } finally {
+    Object.assign(bili, orig);
+  }
+});

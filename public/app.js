@@ -157,7 +157,7 @@ const state = {
   prevView: 'discover',
   category: 'huayu',
   categories: FALLBACK_CATEGORIES,
-  feed: { items: [], rendered: 0, page: 0, hasMore: true, loading: false, source: '', category: '', order: 'foryou' },
+  feed: { items: [], rendered: 0, page: 0, hasMore: true, loading: false, source: '', category: '', order: 'foryou', personalized: false, personalizedBvids: [], seen: [], shuffling: false },
   playlists: { items: [], compilations: [], loading: false, category: '' },
   search: { keyword: '', type: 'video', order: 'totalrank', items: [], rendered: 0, page: 0, hasMore: false, loading: false, seq: 0, cooldown: 0 },
   playlist: null,
@@ -239,6 +239,10 @@ function trackCard(t, i, opts) {
   const removeBtn = opts && opts.removable
     ? `<button class="card-remove" data-remove="${escapeHtml(t.bvid)}" title="从专辑移除">${icon('x')}</button>`
     : '';
+  // 「不感兴趣」只出现在个性化推荐的卡片上：分类搜索结果不按口味排，点了也没有可减的东西。
+  const dislikeBtn = opts && opts.dislikable
+    ? `<button class="card-dislike" data-dislike="${escapeHtml(t.bvid)}" title="以后少推荐这类内容">不感兴趣</button>`
+    : '';
   return `<div class="card" data-bvid="${escapeHtml(t.bvid)}" data-index="${i}">
     <div class="card-cover">${img}
       <span class="card-dur">${fmtTime(t.duration)}</span>
@@ -250,7 +254,7 @@ function trackCard(t, i, opts) {
       ${t.reason ? `<div class="card-reason" title="${escapeHtml(t.reason)}">${escapeHtml(t.reason)}</div>` : ''}
       <div class="card-meta">
         <button class="card-like${liked ? ' on' : ''}" data-like="${escapeHtml(t.bvid)}" title="喜欢">${icon('heart')}</button>
-        ${removeBtn}
+        ${removeBtn}${dislikeBtn}
         <span class="card-views">${timeLabel || (views ? `${views} 播放` : '')}</span>
       </div>
     </div>
@@ -345,6 +349,8 @@ function resetFeed() {
   // personalized 与 source 分开记：注入个性化候选后续页仍是搜索结果，source 会被覆盖成 search，
   // 但「这一页头部是个性化」的事实不能丢。
   f.personalized = false;
+  f.personalizedBvids = []; f.seen = []; f.shuffling = false;
+  $('foryouShuffle').classList.add('hidden');
   $('feedTitle').textContent = currentCategory().name;
   $('degradedBanner').classList.add('hidden');
   $('tasteBanner').classList.add('hidden');
@@ -432,8 +438,16 @@ async function loadFeed(first = false, { refresh = false } = {}) {
     f.items.push(...accepted);
     // 个性化候选不占搜索页码：注入 24 条后，下一次续页仍从搜索第 1 页开始。
     if (!personalized) f.page = data.page || f.page + 1;
-    if (personalized) f.personalized = true;
+    if (personalized) {
+      f.personalized = true;
+      // 记下这一批是哪几首：换一批时整批换掉；seen 累计所有展示过的，交给服务端排除。
+      const ids = accepted.map((t) => t.bvid);
+      for (const t of accepted) t.personalized = true;
+      f.personalizedBvids = ids;
+      f.seen = [...(f.seen || []), ...ids].slice(-600);
+    }
     f.hasMore = personalized ? true : Boolean(data.hasMore) && accepted.length > 0 && f.items.length < LIST_LIMIT;
+    syncForYouShuffle();
     f.source = data.source || '';
     const degraded = f.source === 'region';
     $('degradedBanner').classList.toggle('hidden', !degraded);
@@ -478,14 +492,99 @@ function renderFeed() {
   const grid = $('trackGrid');
   if (!f.items.length) { grid.innerHTML = ''; f.rendered = 0; return; }
   if (f.rendered === 0) {
-    grid.innerHTML = f.items.map(trackCard).join('');
+    grid.innerHTML = f.items.map((t, i) => trackCard(t, i, { dislikable: t.personalized })).join('');
   } else {
     const fresh = f.items.slice(f.rendered);
-    grid.insertAdjacentHTML('beforeend', fresh.map((t, i) => trackCard(t, f.rendered + i)).join(''));
+    grid.insertAdjacentHTML('beforeend', fresh.map((t, i) => trackCard(t, f.rendered + i, { dislikable: t.personalized })).join(''));
   }
   f.rendered = f.items.length;
   updatePlayingCard();
 }
+
+// ---------- 个性化推荐：不感兴趣 / 换一批 ----------
+
+// 播放队列是 playFrom 时的列表副本，当前曲靠下标定位。只有当队列就是这一页列表时才同步增删，
+// 否则会误删用户从别的歌单播起来的同名曲目。
+function feedQueueIsCurrent() {
+  const ctx = state.queueContext;
+  return Boolean(ctx && ctx.type === 'feed' && ctx.category === state.feed.category);
+}
+
+/** 从发现页列表里拿掉一批曲目并重排下标。正在播放的那首留在队列里，播放不中断。 */
+function dropFromFeed(bvids) {
+  const f = state.feed;
+  const gone = new Set(bvids);
+  f.items = f.items.filter((t) => !gone.has(t.bvid));
+  f.personalizedBvids = (f.personalizedBvids || []).filter((b) => !gone.has(b));
+  if (feedQueueIsCurrent()) {
+    const cur = state.queue[state.index];
+    let removedBefore = 0;
+    state.queue = state.queue.filter((t, i) => {
+      if (t === cur || !gone.has(t.bvid)) return true;
+      if (i < state.index) removedBefore += 1;
+      return false;
+    });
+    state.index = Math.max(0, state.index - removedBefore);
+  }
+  f.rendered = 0;
+  renderFeed();
+  syncForYouShuffle();
+}
+
+// 「换一批」只在列表头部确实是个性化推荐时出现。
+function syncForYouShuffle() {
+  $('foryouShuffle').classList.toggle('hidden', !state.feed.personalized || !(state.feed.personalizedBvids || []).length);
+}
+
+function dislikeTrack(bvid) {
+  if (!Store.dislike(bvid)) return;
+  const wasPlaying = state.current && state.current.bvid === bvid;
+  dropFromFeed([bvid]);
+  // 正在播的就是它：不感兴趣的意思是别放了。队列里没有别的就暂停。
+  if (wasPlaying && state.queue.length > 1) nextTrack();
+  else if (wasPlaying) audio.pause();
+  // 服务端取用候选池时会按最新的 disliked 过滤，不必丢缓存；作废的只是页面里那一份结果。
+  forYou.data = null;
+  toast('已记录，以后少推荐这类内容');
+  ensureFilled();
+}
+
+async function shuffleForYou() {
+  const f = state.feed;
+  if (!f.personalized || f.shuffling) return;
+  f.shuffling = true;
+  const gen = f.gen;
+  const btn = $('foryouShuffle');
+  btn.disabled = true;
+  btn.textContent = '换一批中...';
+  try {
+    // 把展示过的都交给服务端排除。服务端从候选池里接着往后取，不会重打上游。
+    const data = await apiPost('/api/for-you', { limit: 24, playlistLimit: 8 }, { ...Store.signals(), exclude: (f.seen || []).slice(-300) });
+    if (gen !== f.gen) return;
+    const tracks = data && !data.cold ? (data.tracks || []) : [];
+    const fresh = tracks.filter((t) => t && t.bvid && !f.items.some((x) => x.bvid === t.bvid));
+    if (!fresh.length) { toast('暂时没有更多推荐了，稍后再试试'); return; }
+    dropFromFeed(f.personalizedBvids);
+    for (const t of fresh) { t.personalized = true; (f.personalizedBvids ||= []).push(t.bvid); (f.seen ||= []).push(t.bvid); }
+    // 新的一批放回列表头部；如果正从这一页播放，就接在当前曲后面，下一首就是新推荐。
+    f.items.unshift(...fresh);
+    // 只插入、不动下标：当前曲仍在 state.index，新推荐从下一首开始。
+    if (feedQueueIsCurrent()) state.queue.splice(state.index + 1, 0, ...fresh);
+    f.rendered = 0;
+    renderFeed();
+    // dropFromFeed 那一步列表里一度没有推荐，按钮被隐藏过，这里要重新显示。
+    syncForYouShuffle();
+  } catch (err) {
+    if (gen === f.gen) toast('换一批失败：' + err.message, true);
+  } finally {
+    if (gen === f.gen) {
+      f.shuffling = false;
+      btn.disabled = false;
+      btn.textContent = '换一批';
+    }
+  }
+}
+$('foryouShuffle').addEventListener('click', shuffleForYou);
 
 function ensureFilled() {
   if (state.view !== 'discover') return;
@@ -1298,6 +1397,9 @@ $('backBtn').addEventListener('click', () => {
 $('trackGrid').addEventListener('click', (e) => {
   const like = e.target.closest('[data-like]');
   if (like) { toggleLike(findTrack(like.dataset.like)); return; }
+  // 同理排在 .card 之前：点「不感兴趣」不该连带触发播放。
+  const dislike = e.target.closest('[data-dislike]');
+  if (dislike) { dislikeTrack(dislike.dataset.dislike); return; }
   const card = e.target.closest('.card');
   if (card) playFrom(state.feed.items, Number(card.dataset.index), { type: 'feed', category: state.category, order: state.feed.order, label: currentCategory().name });
 });

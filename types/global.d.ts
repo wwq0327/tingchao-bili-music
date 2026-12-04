@@ -160,6 +160,11 @@ declare global {
     order?: string;
     /** 列表头部是否注入了个性化候选。续页仍是搜索结果，所以不能靠 source 判断。 */
     personalized?: boolean;
+    /** 当前在列表头部的这一批个性化推荐的 bvid：换一批时整批换掉。 */
+    personalizedBvids?: string[];
+    /** 这一页里展示过的所有个性化推荐（含被换掉的），换一批时交给服务端排除。 */
+    seen?: string[];
+    shuffling?: boolean;
     gen?: number;
     failed?: boolean;
   }

@@ -285,6 +285,12 @@ body:not(.electron) .win-controls { display: none; }
 }
 .card-remove .ic { width: 13px; height: 13px; stroke-width: 2.2; }
 .card-remove:hover { color: var(--red); }
+/* 个性化卡片上的「不感兴趣」：用文字不用图标，四个字比任何一个符号都清楚 */
+.card-dislike {
+  border: none; background: transparent; color: var(--ink-faint); padding: 0; margin-left: 6px;
+  font-size: 10px; line-height: 18px; cursor: pointer; white-space: nowrap;
+}
+.card-dislike:hover { color: var(--red); }
 
 /* 列表状态与哨兵 */
 .list-status { text-align: center; color: var(--ink-faint); font-size: 12px; padding: 18px 0 6px; min-height: 20px; }
@@ -347,6 +353,8 @@ body:not(.electron) .win-controls { display: none; }
 .btn.danger:hover { background: var(--red); color: #fff; border-color: var(--red); }
 .btn.on { color: var(--blue); border-color: var(--blue); background: var(--blue-soft); }
 .btn.on .ic { fill: currentColor; }
+.btn.btn-sm { padding: 3px 10px; font-size: 11px; align-self: center; }
+.btn:disabled { opacity: .6; cursor: default; }
 
 .tracklist { display: flex; flex-direction: column; }
 .track-row {

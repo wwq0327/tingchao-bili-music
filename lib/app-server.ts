@@ -373,6 +373,7 @@ export function createAppServer(options: AppServerOptions): http.Server {
       limit: Number(u.searchParams.get('limit') || 24),
       playlistLimit: Number(u.searchParams.get('playlistLimit') || 8),
       refresh: u.searchParams.get('refresh') === '1',
+      exclude: body.exclude,
     });
     return json(res, 200, result);
   }

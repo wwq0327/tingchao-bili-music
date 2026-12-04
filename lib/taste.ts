@@ -64,7 +64,11 @@ export const TUNING = {
   /** 拼盘最多补几个（排在歌单之后，不混排）。 */
   compilationLimit: 2,
 
-  // —— 并发与缓存 ——
+  // —— 候选池与缓存 ——
+  /** 候选池里最多留多少首已排序的单曲。limit 只是从池子里取多少，「换一批」接着往后取。 */
+  poolMax: 120,
+  /** 候选池里最多探测多少个歌单。 */
+  playlistPoolMax: 12,
   relatedConcurrency: 3,
   spaceConcurrency: 2,
   probeConcurrency: 4,
@@ -209,8 +213,13 @@ export interface RecommendOptions {
   limit?: number;
   /** 歌单条数，2–12。 */
   playlistLimit?: number;
-  /** 强制绕过缓存（含 related / 投稿缓存），用于「换一批」。 */
+  /** 强制绕过缓存（含 related / 投稿缓存）。右上角刷新用；「换一批」用 exclude，不丢缓存。 */
   refresh?: boolean;
+  /**
+   * 已经展示过的 bvid，本次结果里不再出现，用于「换一批」。
+   * 只影响这一次从候选池里取哪几首，不进画像、不进缓存 key；最多 300 条。
+   */
+  exclude?: string[];
   /** 画像的时间基准，测试时可固定。 */
   now?: number;
 }
@@ -637,6 +646,11 @@ export async function recommend(signals: unknown, options: RecommendOptions = {}
   const { cookie = '', limit = 24, playlistLimit = 8, refresh = false, now } = options;
   const trackLimit = Math.max(6, Math.min(Math.floor(num(limit, 40)) || 24, 40));
   const plLimit = Math.max(2, Math.min(Math.floor(num(playlistLimit, 12)) || 8, 12));
+  const exclude = new Set(
+    (Array.isArray(options.exclude) ? options.exclude.slice(0, 300) : [])
+      .map((b) => String(b || ''))
+      .filter((b: string) => BVID_RE.test(b)),
+  );
 
   const profile = buildProfile(parseSignals(signals), now);
   const summary = profileSummary(profile);
@@ -649,59 +663,80 @@ export async function recommend(signals: unknown, options: RecommendOptions = {}
   };
   if (profile.cold) return empty;
 
-  const key = `foryou:${profile.fingerprint}:${trackLimit}:${plLimit}:${bili.cookieTag(cookie)}`;
-  if (refresh) {
-    cache.drop(key);
-    dropCandidateCaches(profile, cookie);
+  // 缓存的是「候选池」而不是某一次的结果：池子按画像指纹存一份，
+  // limit 与 exclude 都不进 key，换一批、改条数、点不感兴趣都不必重新打上游。
+  const poolKey = `foryou-pool:${profile.fingerprint}:${bili.cookieTag(cookie)}`;
+  const loadPool = (force: boolean) => {
+    if (force) {
+      cache.drop(poolKey);
+      dropCandidateCaches(profile, cookie);
+    }
+    return cache.wrap(poolKey, TUNING.resultTtlMs, async () => {
+      const strong = new Set(profile.strongSeeds);
+      const relatedLists = await mapLimit(profile.seedBvids, TUNING.relatedConcurrency, (bvid) =>
+        bili.getRelated(bvid, cookie)
+          .then((list) => list.map((it) => relatedToCandidate(it, bvid, strong.has(bvid))))
+          .catch(() => [] as Candidate[]));
+      const spaceLists = await mapLimit(
+        profile.upTop.slice(0, TUNING.spaceUpMax).filter((x) => x.mid),
+        TUNING.spaceConcurrency,
+        (up) => bili.getSpaceVideos(up.mid, cookie)
+          .then((list) => list.map(spaceToCandidate))
+          .catch(() => [] as Candidate[]),
+      );
+
+      const seen = new Set<string>();
+      const candidates: Candidate[] = [];
+      for (const list of [...relatedLists, ...spaceLists]) {
+        for (const c of list) {
+          if (seen.has(c.bvid)) continue;
+          seen.add(c.bvid);
+          candidates.push(c);
+        }
+      }
+
+      // 歌单候选先按分数收窄再探 view：探测量比「候选全探」少，且候选本身来自 related / 常听 UP 主。
+      const playlistSeeds = pickPlaylistCandidates(profile, candidates, TUNING.playlistPoolMax);
+      return {
+        tracks: rankCandidates(profile, candidates, TUNING.poolMax),
+        playlists: await probePlaylists(playlistSeeds, cookie, { limit: TUNING.playlistPoolMax }),
+        sources: {
+          related: relatedLists.reduce((n, l) => n + l.length, 0),
+          space: spaceLists.reduce((n, l) => n + l.length, 0),
+          candidates: candidates.length,
+        },
+      };
+    });
+  };
+
+  // 不感兴趣在池子生成之后才发生时，池子里还留着它：每次取用都再过滤一遍，不必为此丢缓存。
+  const hidden = new Set<string>([...profile.disliked, ...exclude]);
+  const visible = <T extends { bvid: string }>(list: T[]) => list.filter((x) => !hidden.has(x.bvid));
+
+  let pool = await loadPool(refresh);
+  let tracks = visible(pool.tracks).slice(0, trackLimit);
+  // 换了几批把池子掏空：丢掉池子和候选缓存再取一次。related 自带随机性，通常能拿到新的一批。
+  if (!tracks.length && hidden.size && !refresh) {
+    pool = await loadPool(true);
+    tracks = visible(pool.tracks).slice(0, trackLimit);
   }
 
-  return cache.wrap(key, TUNING.resultTtlMs, async () => {
-    const strong = new Set(profile.strongSeeds);
-    const relatedLists = await mapLimit(profile.seedBvids, TUNING.relatedConcurrency, (bvid) =>
-      bili.getRelated(bvid, cookie)
-        .then((list) => list.map((it) => relatedToCandidate(it, bvid, strong.has(bvid))))
-        .catch(() => [] as Candidate[]));
-    const spaceLists = await mapLimit(
-      profile.upTop.slice(0, TUNING.spaceUpMax).filter((x) => x.mid),
-      TUNING.spaceConcurrency,
-      (up) => bili.getSpaceVideos(up.mid, cookie)
-        .then((list) => list.map(spaceToCandidate))
-        .catch(() => [] as Candidate[]),
-    );
-
-    const seen = new Set<string>();
-    const candidates: Candidate[] = [];
-    for (const list of [...relatedLists, ...spaceLists]) {
-      for (const c of list) {
-        if (seen.has(c.bvid)) continue;
-        seen.add(c.bvid);
-        candidates.push(c);
-      }
-    }
-
-    const tracks = rankCandidates(profile, candidates, trackLimit);
-    // 歌单候选先按分数收窄再探 view：探测量比「候选全探」少，且候选本身来自 related / 常听 UP 主。
-    const playlistSeeds = pickPlaylistCandidates(profile, candidates, plLimit);
-    const playlists = await probePlaylists(playlistSeeds, cookie, { limit: plLimit });
-
-    return {
-      cold: false,
-      profile: summary,
-      tracks: tracks.map((t) => ({
-        bvid: t.bvid,
-        title: t.title,
-        author: t.author,
-        pic: t.pic,
-        duration: t.duration,
-        views: t.views,
-        reason: t.reason,
-      })),
-      playlists,
-      sources: {
-        related: relatedLists.reduce((n, l) => n + l.length, 0),
-        space: spaceLists.reduce((n, l) => n + l.length, 0),
-        candidates: candidates.length,
-      },
-    };
-  });
+  return {
+    cold: false,
+    profile: summary,
+    tracks: tracks.map((t) => ({
+      bvid: t.bvid,
+      title: t.title,
+      author: t.author,
+      pic: t.pic,
+      duration: t.duration,
+      views: t.views,
+      reason: t.reason,
+    })),
+    playlists: {
+      items: visible(pool.playlists.items).slice(0, plLimit),
+      compilations: visible(pool.playlists.compilations).slice(0, TUNING.compilationLimit),
+    },
+    sources: pool.sources,
+  };
 }
