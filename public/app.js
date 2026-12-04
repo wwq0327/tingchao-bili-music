@@ -452,7 +452,7 @@ async function loadFeed(first = false, { refresh = false } = {}) {
     const degraded = f.source === 'region';
     $('degradedBanner').classList.toggle('hidden', !degraded);
     if (degraded) $('degradedBanner').textContent = '搜索接口暂时受限，当前显示分区最新内容，最多 3 页。点右上角刷新可重新尝试搜索。';
-    if (state.queueContext && state.queueContext.type === 'feed' && state.queueContext.category === cat) state.queue.push(...accepted);
+    if (feedQueueIsCurrent()) state.queue.push(...accepted);
     renderFeed();
     $('feedStatus').onclick = null;
     $('feedStatus').classList.remove('retry');
@@ -507,7 +507,7 @@ function renderFeed() {
 // 否则会误删用户从别的歌单播起来的同名曲目。
 function feedQueueIsCurrent() {
   const ctx = state.queueContext;
-  return Boolean(ctx && ctx.type === 'feed' && ctx.category === state.feed.category);
+  return Boolean(ctx && ctx.type === 'feed' && ctx.category === state.feed.category && !state.queueTrimmed);
 }
 
 /** 从发现页列表里拿掉一批曲目并重排下标。正在播放的那首留在队列里，播放不中断。 */
@@ -991,10 +991,133 @@ function updateLikeButton() {
 
 // ---------- 播放 ----------
 
+// ---------- 播放队列面板 ----------
+// 队列是 playFrom 时复制的一份列表，当前曲靠 state.index 定位。下面四个函数改队列时都要维持这个下标。
+
+function queueLabel() {
+  const ctx = state.queueContext;
+  return ctx && ctx.label ? ctx.label : '';
+}
+
+function renderQueue() {
+  const list = state.queue;
+  const cur = state.index;
+  const upcoming = cur >= 0 ? list.length - 1 - cur : list.length;
+  const label = queueLabel();
+  const el = $('queueList');
+  $('queueSub').textContent = list.length
+    ? `${label ? `来自「${label}」 · ` : ''}共 ${list.length} 首${cur >= 0 ? `，还有 ${upcoming} 首待播` : ''}`
+    : '';
+  /** @type {HTMLButtonElement} */ ($('queueClearBtn')).disabled = upcoming === 0;
+  if (!list.length) { renderEmpty(el, '队列为空', '在发现页、歌单或搜索结果里点一首，会按那个顺序排进来'); return; }
+  el.innerHTML = list.map((t, i) => {
+    const img = t.pic ? `<img src="${escapeHtml(imgUrl(t.pic))}" alt="" loading="lazy">` : '';
+    const playing = i === cur;
+    return `<div class="queue-row${playing ? ' playing' : ''}" data-i="${i}" data-bvid="${escapeHtml(t.bvid)}">
+      <div class="queue-num" title="${playing ? '正在播放' : ''}">${playing ? icon('play') : i + 1}</div>
+      <div class="track-thumb">${img}</div>
+      <div class="queue-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
+      <div class="queue-author">${escapeHtml(t.author || '')}</div>
+      <button class="queue-act" data-act="next" data-i="${i}" title="下一首播放"${playing ? ' disabled' : ''}>${icon('next')}</button>
+      <button class="queue-act danger" data-act="remove" data-i="${i}" title="从队列移除">${icon('x')}</button>
+    </div>`;
+  }).join('');
+  // 打开或切歌后让当前曲出现在视野里；面板没显示时 scrollIntoView 不会滚动，无害。
+  const row = el.querySelector('.queue-row.playing');
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+function openQueue() {
+  $('queueModal').classList.remove('hidden');
+  renderQueue();
+}
+
+/** 队列里最后一首也被移走：停掉播放，界面回到「未选择曲目」。 */
+function stopPlayback() {
+  playSeq += 1;
+  if (state.current && state.current.bvid) settleLeaving('');
+  stopAudio();
+  state.queue = [];
+  state.queueContext = null;
+  state.index = -1;
+  state.current = null;
+  state.chapters = [];
+  renderTicks();
+  $('nowTitle').textContent = '未选择曲目';
+  $('nowAuthor').textContent = '从发现页或歌单中选择';
+  $('cover').style.display = 'none';
+  $('coverPlaceholder').classList.remove('hidden');
+  setBitrate(null);
+  updateLikeButton();
+  updatePlayingCard();
+  reportTraySoon();
+}
+
+/** 从队列移除一首。移除正在播放的那首等于跳过它。 */
+function removeFromQueue(i) {
+  const list = state.queue;
+  if (!Number.isInteger(i) || i < 0 || i >= list.length) return;
+  state.queueTrimmed = true;
+  const wasCurrent = i === state.index;
+  if (wasCurrent && list.length === 1) { stopPlayback(); renderQueue(); return; }
+  list.splice(i, 1);
+  if (wasCurrent) {
+    // 后一首补到当前位置；它原本就是最后一首时回到第一首
+    if (state.index >= list.length) state.index = 0;
+    playIndex(state.index);
+  } else if (i < state.index) {
+    state.index -= 1;
+  }
+  renderQueue();
+}
+
+/** 下一首播放：把这一首挪到当前曲后面。没有在播的曲目时直接播它。 */
+function playNextInQueue(i) {
+  const list = state.queue;
+  if (!Number.isInteger(i) || i < 0 || i >= list.length || i === state.index) return;
+  if (state.index < 0) { playIndex(i); renderQueue(); return; }
+  state.queueTrimmed = true;
+  const [track] = list.splice(i, 1);
+  const cur = i < state.index ? state.index - 1 : state.index;
+  list.splice(cur + 1, 0, track);
+  state.index = cur;
+  toast(`下一首播放：${track.title}`);
+  renderQueue();
+}
+
+/** 清空待播：正在播放的那首保留，播完即停。 */
+function clearUpcoming() {
+  state.queueTrimmed = true;
+  if (state.index >= 0) {
+    state.queue = [state.queue[state.index]];
+    state.index = 0;
+  } else {
+    state.queue = [];
+  }
+  renderQueue();
+}
+
+$('queueBtn').addEventListener('click', openQueue);
+$('closeQueueBtn').addEventListener('click', () => $('queueModal').classList.add('hidden'));
+$('queueClearBtn').addEventListener('click', clearUpcoming);
+$('queueList').addEventListener('click', (e) => {
+  // 操作按钮排在整行之前：点「移除」「下一首播放」不该连带触发播放。
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    const i = Number(act.dataset.i);
+    if (act.dataset.act === 'next') playNextInQueue(i);
+    else removeFromQueue(i);
+    return;
+  }
+  const row = e.target.closest('.queue-row');
+  if (row) playIndex(Number(row.dataset.i));
+});
+
 function playFrom(list, index, ctx) {
   if (!list || index < 0 || index >= list.length) return;
   state.queue = [...list];
   state.queueContext = ctx;
+  state.queueTrimmed = false;
   state.skipCount = 0;
   playIndex(index);
 }
@@ -1075,6 +1198,7 @@ async function playIndex(i, manual = true) {
   state.chapters = [];
   state.audioRetried = false;
   renderTicks();
+  if (!$('queueModal').classList.contains('hidden')) renderQueue();
   reportTraySoon(); // 标题先变，不等音轨解析完
   $('nowTitle').textContent = track.title;
   $('nowAuthor').textContent = track.author || '';
@@ -1195,7 +1319,8 @@ function nextTrack(manual = true) {
   if (!state.queue.length) return;
   let next = state.index + 1;
   if (next >= state.queue.length) {
-    if (state.loop === 'list' || manual) next = 0;
+    // 队列里只有当前这一首时不绕回去：否则「清空待播」之后列表循环会把它无限重放。
+    if ((state.loop === 'list' || manual) && state.queue.length > 1) next = 0;
     else { audio.pause(); return; }
   }
   playIndex(next, manual);

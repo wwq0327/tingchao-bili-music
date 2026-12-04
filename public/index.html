@@ -194,6 +194,7 @@
       <div class="playbar-actions">
         <button id="likeBtn" class="pb-btn" title="喜欢"><svg class="ic"><use href="#i-heart"/></svg></button>
         <button id="favBtn" class="pb-btn" title="收藏到专辑"><svg class="ic"><use href="#i-plus"/></svg></button>
+        <button id="queueBtn" class="pb-btn" title="播放队列"><svg class="ic"><use href="#i-list"/></svg></button>
       </div>
       <div class="playbar-center">
         <div class="transport">
@@ -313,6 +314,17 @@
   </div>
 </div>
 
+<div id="queueModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="queueModalTitle">
+  <div class="modal-card queue-card">
+    <h2 id="queueModalTitle">播放队列</h2>
+    <p class="hint queue-sub" id="queueSub"></p>
+    <div class="queue-list" id="queueList"></div>
+    <div class="modal-actions">
+      <button id="queueClearBtn" class="btn ghost">清空待播</button>
+      <button id="closeQueueBtn" class="btn primary">关闭</button>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast hidden"></div>
 
 <script src="/vendor/qrcode.js"></script>

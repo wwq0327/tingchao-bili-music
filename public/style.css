@@ -479,6 +479,30 @@ body:not(.electron) .win-controls { display: none; }
 .data-actions { display: flex; gap: 8px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .modal-actions .danger { margin-right: auto; }
+/* 播放队列面板：沿用曲目行的缩略图与文字层级，右侧多两个操作 */
+.modal-card.queue-card { width: min(660px, calc(100vw - 40px)); }
+.modal-card.queue-card h2 { margin-bottom: 6px; }
+.queue-sub:empty { display: none; }
+.queue-list { max-height: min(52vh, 460px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.queue-row {
+  display: grid; grid-template-columns: 24px 44px minmax(0, 1fr) 140px 28px 28px; align-items: center; gap: 10px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; transition: background .12s;
+}
+.queue-row:hover { background: var(--bg); }
+.queue-row.playing { background: var(--blue-soft); }
+.queue-num { font-size: 11px; color: var(--ink-faint); text-align: center; font-variant-numeric: tabular-nums; }
+.queue-row.playing .queue-num { color: var(--blue); }
+.queue-num .ic { width: 12px; height: 12px; }
+.queue-title { font-size: 12.5px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-row.playing .queue-title { color: var(--blue); font-weight: 500; }
+.queue-author { font-size: 11px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-act {
+  border: none; background: transparent; color: var(--ink-faint); padding: 0; width: 26px; height: 26px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.queue-act .ic { width: 13px; height: 13px; }
+.queue-act:hover { color: var(--blue); background: var(--panel); }
+.queue-act.danger:hover { color: var(--red); }
 .fav-album-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
 .fav-album-item {
   display: flex; align-items: center; gap: 9px; padding: 9px 11px;

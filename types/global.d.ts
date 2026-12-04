@@ -228,6 +228,8 @@ declare global {
     albumId: string;
     queue: PlayerTrack[];
     queueContext: QueueContext | null;
+    /** 用户手动增删过当前队列后置真：滚动续页不再往队列里自动追加。 */
+    queueTrimmed?: boolean;
     index: number;
     current: PlayerTrack | null;
     chapters: ChapterMark[];
