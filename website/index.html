@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>听潮 · B 站音乐桌面播放器</title>
+<meta name="description" content="听潮是一个本地运行的 B 站音乐桌面播放器：浏览音乐区，直接播放视频的独立音轨，管理喜欢、历史与歌单。数据留在本机，口味画像只在内存里算。">
+<link rel="icon" href="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/HPtBb8QrZoTQe4xtiDscYBbZn2e">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700;900&family=Noto+Sans+SC:wght@300;400;500&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+  :root{
+    --paper:#f7f3ea;
+    --paper-2:#efe8db;
+    --ink:#171a1e;
+    --ink-2:#3b424b;
+    --muted:#7c7f84;
+    --faint:#a5a19a;
+    --rule:#d7cfc0;
+    --rule-strong:#bdb3a2;
+    --blue:#1c5d92;
+    --red:#a8402a;
+    --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+    --sans:"Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --latin:"EB Garamond","Times New Roman",serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --wrap:1140px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--paper);
+    color:var(--ink-2);
+    font-family:var(--sans);
+    font-weight:300;
+    font-size:15px;
+    line-height:1.95;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  ::selection{background:rgba(168,64,42,.16)}
+  a{color:inherit;text-decoration:none}
+  img{max-width:100%;display:block}
+
+  /* ===== 报头 ===== */
+  .masthead{
+    position:sticky;top:0;z-index:60;
+    background:rgba(247,243,234,.88);
+    backdrop-filter:blur(14px) saturate(130%);
+    -webkit-backdrop-filter:blur(14px) saturate(130%);
+  }
+  .masthead .rule-top{height:3px;background:var(--ink)}
+  .masthead .rule-mid{height:1px;background:var(--ink);margin-top:3px}
+  .mast-in{
+    max-width:var(--wrap);margin:0 auto;padding:0 32px;
+    height:64px;display:flex;align-items:center;gap:18px;
+  }
+  .mast-brand{display:flex;align-items:center;gap:10px;flex-shrink:0}
+  .mast-brand svg{width:26px;height:26px;flex-shrink:0}
+  .mast-brand .t{display:flex;align-items:baseline;gap:9px}
+  .mast-brand .cn{font-family:var(--serif);font-weight:700;font-size:17px;letter-spacing:.16em;color:var(--ink)}
+  .mast-brand .en{font-family:var(--latin);font-size:10.5px;letter-spacing:.3em;color:var(--muted);text-transform:uppercase}
+  .nav{margin-left:auto;display:flex;align-items:center;gap:30px}
+  .nav a{
+    font-size:12px;letter-spacing:.14em;color:var(--ink-2);position:relative;padding:4px 0;
+  }
+  .nav a::after{
+    content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--ink);
+    transform:scaleX(0);transform-origin:left;transition:transform .32s cubic-bezier(.2,.7,.2,1);
+  }
+  .nav a:hover::after{transform:scaleX(1)}
+  .mast-right{display:flex;align-items:center;gap:16px;flex-shrink:0;margin-left:24px}
+  .issue{font-family:var(--latin);font-size:11px;letter-spacing:.16em;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .issue i{display:block;width:16px;height:1px;background:var(--rule-strong)}
+  .gh-link{
+    display:inline-flex;align-items:center;gap:6px;
+    border:1px solid var(--ink);padding:7px 12px;font-size:11px;letter-spacing:.14em;color:var(--ink);
+    transition:background .25s,color .25s;
+  }
+  .gh-link svg{width:12px;height:12px;fill:var(--ink);transition:fill .25s}
+  .gh-link:hover{background:var(--ink);color:var(--paper)}
+  .gh-link:hover svg{fill:var(--paper)}
+  .rule-bottom{height:1px;background:var(--rule)}
+
+  .wrap{max-width:var(--wrap);margin:0 auto;padding:0 32px}
+
+  /* ===== 封面 ===== */
+  .cover{padding:44px 0 0}
+  .cover-meta{
+    display:flex;align-items:center;justify-content:space-between;gap:18px;
+    padding-bottom:14px;border-bottom:1px solid var(--rule);
+  }
+  .cover-meta span{
+    font-family:var(--latin);font-size:11px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;
+  }
+  .cover-meta .tag{color:var(--red);letter-spacing:.16em}
+  .cover-grid{
+    display:grid;grid-template-columns:1.06fr .94fr;gap:0;
+    padding:46px 0 0;
+  }
+  .cover-text{padding-right:48px;border-right:1px solid var(--rule)}
+  .kicker{
+    display:flex;align-items:center;gap:10px;
+    font-size:10.5px;letter-spacing:.28em;text-transform:uppercase;color:var(--blue);
+  }
+  .kicker .bar{width:26px;height:1px;background:var(--blue);display:block}
+  h1{
+    font-family:var(--serif);font-weight:900;color:var(--ink);
+    font-size:clamp(88px,12.6vw,156px);line-height:.92;letter-spacing:.04em;
+    margin:26px 0 0 -4px;
+  }
+  .latin-line{
+    margin-top:20px;font-family:var(--latin);font-size:12px;letter-spacing:.4em;
+    color:var(--muted);text-transform:uppercase;
+  }
+  .standfirst{
+    margin-top:34px;font-family:var(--serif);font-weight:600;
+    font-size:21px;line-height:1.7;color:var(--ink);letter-spacing:.01em;
+    max-width:26em;
+  }
+  .lede{
+    margin-top:22px;font-size:14.5px;line-height:2.05;color:var(--ink-2);
+    max-width:30em;text-align:justify;
+  }
+  .lede p{margin-bottom:12px}
+  .dropcap{
+    float:left;font-family:var(--serif);font-weight:900;font-size:2.55em;
+    line-height:.84;margin:5px 8px 0 0;color:var(--blue);
+  }
+  .cover-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+  .btn{
+    display:inline-flex;align-items:center;gap:9px;padding:12px 22px;font-size:12.5px;letter-spacing:.1em;
+    transition:background .25s,color .25s,border-color .25s,transform .25s;
+  }
+  .btn.solid{background:var(--ink);color:var(--paper);border:1px solid var(--ink)}
+  .btn.solid:hover{background:#000;transform:translateY(-1px)}
+  .btn.line{border:1px solid var(--rule-strong);color:var(--ink)}
+  .btn.line:hover{border-color:var(--ink)}
+  .btn svg{width:13px;height:13px}
+
+  .cover-figure{padding-left:44px}
+  .plate{
+    border:1px solid var(--rule-strong);
+    background:var(--paper-2);
+    padding:8px;
+    box-shadow:0 28px 60px -38px rgba(40,32,20,.55);
+  }
+  .plate-inner{border:1px solid rgba(120,105,80,.22);overflow:hidden;background:#fff}
+  .plate-inner img{width:100%;height:auto}
+  figcaption{
+    margin-top:14px;display:flex;gap:10px;align-items:baseline;
+    font-size:11.5px;line-height:1.8;color:var(--muted);
+  }
+  figcaption .no{
+    font-family:var(--latin);font-size:11px;letter-spacing:.12em;color:var(--red);flex-shrink:0;
+  }
+  .editor{
+    margin-top:24px;padding-top:14px;border-top:1px solid var(--rule);
+    max-width:24em;
+  }
+  .editor .t{
+    font-size:10px;letter-spacing:.26em;color:var(--red);text-transform:uppercase;
+  }
+  .editor p{
+    margin-top:6px;font-size:12px;line-height:1.95;color:var(--muted);
+  }
+
+  /* 本期数字 */
+  .figures{
+    margin-top:44px;border-top:1px solid var(--ink);border-bottom:1px solid var(--rule);
+    display:grid;grid-template-columns:repeat(4,1fr);
+    padding:18px 0 20px;
+  }
+  .figures div{padding:0 18px;border-left:1px solid var(--rule);display:flex;flex-direction:column;gap:2px}
+  .figures div:first-child{border-left:none;padding-left:0}
+  .figures .v{font-family:var(--latin);font-size:30px;line-height:1.2;color:var(--ink);letter-spacing:.02em}
+  .figures .k{font-size:10.5px;letter-spacing:.16em;color:var(--muted);text-transform:uppercase}
+
+  /* ===== 引文 ===== */
+  .pull{padding:64px 0 68px}
+  .pull-in{
+    display:grid;grid-template-columns:64px 1fr;gap:24px;align-items:start;
+    border-top:1px solid var(--rule);padding-top:44px;
+  }
+  .pull-in .mark{
+    font-family:var(--latin);font-size:64px;line-height:.8;color:var(--red);
+  }
+  .pull-in p{
+    font-family:var(--serif);font-weight:600;font-size:clamp(24px,3vw,34px);
+    line-height:1.65;color:var(--ink);letter-spacing:.02em;max-width:24em;
+  }
+
+  /* ===== 章节通用 ===== */
+  section{position:relative}
+  .spread{padding:68px 0 76px}
+  .spread-head{
+    display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;
+    padding-bottom:16px;border-bottom:1px solid var(--ink);
+  }
+  .spread-head .left .kicker{margin-bottom:14px}
+  .spread-head h2{
+    font-family:var(--serif);font-weight:700;font-size:clamp(30px,4vw,44px);
+    line-height:1.35;color:var(--ink);letter-spacing:.03em;
+  }
+  .spread-head .sub{
+    font-family:var(--latin);font-size:11px;letter-spacing:.24em;color:var(--faint);
+    text-transform:uppercase;padding-bottom:8px;white-space:nowrap;
+  }
+  .sec-note{
+    margin-top:14px;font-size:13px;line-height:1.95;color:var(--muted);max-width:44em;
+  }
+
+  /* ===== 专题 ===== */
+  .entries{display:grid;grid-template-columns:1fr 1fr;gap:0 64px;margin-top:32px}
+  .entry{padding:32px 0 28px;border-top:1px solid var(--rule)}
+  .entry:first-child,.entry:nth-child(2){border-top:none;padding-top:24px}
+  .entry .no{
+    font-family:var(--latin);font-size:34px;line-height:1;color:var(--red);letter-spacing:.04em;
+    display:block;margin-bottom:12px;
+  }
+  .entry h3{
+    font-family:var(--serif);font-weight:700;font-size:20px;line-height:1.5;
+    color:var(--ink);letter-spacing:.03em;margin-bottom:9px;
+  }
+  .entry p{font-size:14px;line-height:2;color:var(--ink-2);text-align:justify}
+  .entry p b{font-weight:500;color:var(--ink)}
+  .note{
+    margin-top:13px;padding-left:12px;border-left:2px solid var(--rule-strong);
+    font-family:var(--mono);font-size:11px;line-height:1.9;color:#84807a;
+  }
+  .extras{
+    margin-top:26px;padding:16px 0 0;border-top:1px solid var(--rule);
+    display:flex;flex-wrap:wrap;gap:8px 0;
+  }
+  .extras span{
+    font-size:11.5px;letter-spacing:.06em;color:var(--muted);padding-right:22px;position:relative;
+  }
+  .extras span::after{content:"·";position:absolute;right:9px;color:var(--faint)}
+  .extras span:last-child::after{display:none}
+
+  /* ===== 图版 ===== */
+  .plates{padding-top:0}
+  .tabs{display:flex;gap:34px;margin:24px 0 18px;border-bottom:1px solid var(--rule)}
+  .tabs button{
+    background:none;border:none;cursor:pointer;padding:0 0 12px;
+    font-family:var(--sans);font-size:12px;letter-spacing:.16em;color:var(--faint);position:relative;
+    transition:color .25s;
+  }
+  .tabs button:hover{color:var(--ink-2)}
+  .tabs button.on{color:var(--ink)}
+  .tabs button::after{
+    content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--ink);
+    transform:scaleX(0);transform-origin:left;transition:transform .34s cubic-bezier(.2,.7,.2,1);
+  }
+  .tabs button.on::after{transform:scaleX(1)}
+  .stage{border:1px solid var(--rule-strong);background:var(--paper-2);padding:8px;
+    box-shadow:0 32px 70px -46px rgba(40,32,20,.6);
+  }
+  .stage-in{border:1px solid rgba(120,105,80,.2);overflow:hidden;background:#fff}
+  .stage img{width:100%;height:auto;display:none}
+  .stage img.on{display:block;animation:fade .4s ease}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .stage-cap{
+    display:flex;gap:14px;align-items:baseline;margin-top:14px;
+  }
+  .stage-cap .k{
+    font-family:var(--serif);font-weight:700;font-size:15px;color:var(--ink);flex-shrink:0;letter-spacing:.04em;
+  }
+  .stage-cap .v{font-size:12px;line-height:1.85;color:var(--muted)}
+
+  /* ===== 皮肤 ===== */
+  .skins{padding-top:0}
+  .skin-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:30px}
+  .skin-fig .plate{padding:6px;box-shadow:0 20px 46px -34px rgba(40,32,20,.5);transition:transform .4s ease,box-shadow .4s}
+  .skin-fig .plate:hover{transform:translateY(-3px);box-shadow:0 26px 54px -30px rgba(40,32,20,.55)}
+  .skin-fig .inner{border:1px solid rgba(120,105,80,.2);overflow:hidden;background:#fff}
+  .skin-fig .inner img{width:100%;height:auto}
+  .skin-cap{margin-top:12px;display:flex;align-items:baseline;gap:9px}
+  .skin-cap .no{font-family:var(--latin);font-size:11px;color:var(--red);letter-spacing:.1em}
+  .skin-cap .nm{font-family:var(--serif);font-weight:700;font-size:16px;letter-spacing:.1em;color:var(--ink)}
+  .skin-cap .sw{width:9px;height:9px;border:1px solid rgba(0,0,0,.25);display:block;flex-shrink:0}
+  .skin-d{margin-top:5px;font-size:12.5px;line-height:1.85;color:var(--muted)}
+  .skin-foot{
+    margin-top:32px;padding-top:18px;border-top:1px solid var(--rule);
+    display:grid;grid-template-columns:repeat(3,1fr);gap:28px;
+  }
+  .skin-foot h4{font-size:12.5px;font-weight:500;color:var(--ink);letter-spacing:.08em;margin-bottom:3px}
+  .skin-foot p{font-size:11.5px;line-height:1.9;color:var(--muted)}
+
+  /* ===== 安装 ===== */
+  .install-grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,.78fr);gap:56px;margin-top:34px;align-items:start}
+  .term{min-width:0;background:#14181d;border:1px solid #14181d;box-shadow:0 26px 54px -30px rgba(20,24,29,.7)}
+  .term-bar{
+    display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.1);
+  }
+  .term-bar i{width:7px;height:7px;border-radius:50%;background:#3a424c;display:block}
+  .term-bar span{margin-left:auto;font-family:var(--mono);font-size:10px;color:#6b757f;letter-spacing:.12em}
+  .term-code{padding:22px 24px;font-family:var(--mono);font-size:12.5px;line-height:2.15;color:#dfe6ee;overflow-x:auto}
+  .term-code .ln{display:block;white-space:nowrap}
+  .term-code .pm{color:#5d6b7a;user-select:none;margin-right:10px}
+  .term-code .cmd{color:#eef3f8}
+  .term-code .arg{color:#8fc2e6}
+  .term-code .cmt{color:#5a6672}
+  .term-foot{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:10px 16px;border-top:1px solid rgba(255,255,255,.1);
+  }
+  .term-foot em{font-family:var(--mono);font-size:10.5px;font-style:normal;color:#6b757f;letter-spacing:.06em}
+  .copy{
+    background:none;border:1px solid rgba(255,255,255,.24);color:#aeb8c3;
+    font-family:var(--sans);font-size:11px;letter-spacing:.12em;padding:6px 12px;cursor:pointer;
+    transition:color .25s,border-color .25s,background .25s;
+  }
+  .copy:hover{color:#fff;border-color:rgba(255,255,255,.55)}
+  .copy.done{color:#8fc2e6;border-color:rgba(143,194,230,.7)}
+
+  .steps{display:flex;flex-direction:column;gap:18px}
+  .step{display:grid;grid-template-columns:26px 1fr;gap:12px}
+  .step .k{font-family:var(--latin);font-size:15px;letter-spacing:.06em;color:var(--red);padding-top:1px}
+  .step .v{font-size:12.5px;line-height:1.95;color:var(--ink-2)}
+  .step .v b{font-weight:500;color:var(--ink)}
+  .step .v code{font-family:var(--mono);font-size:11.5px;background:rgba(160,145,120,.14);padding:1px 5px}
+  .check{
+    font-family:var(--mono);font-size:11px;line-height:2.05;color:#85817a;
+    border:1px dashed var(--rule-strong);padding:12px 14px;
+  }
+
+  /* ===== 编辑说明 ===== */
+  .colophon{padding-bottom:78px}
+  .col-grid{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:34px}
+  .col-head{display:flex;align-items:center;gap:10px;margin-bottom:4px;padding-bottom:11px;border-bottom:1px solid var(--rule)}
+  .col-head .dot{width:7px;height:7px;display:block;flex-shrink:0}
+  .col-head.blue .dot{background:var(--blue)}
+  .col-head.warm .dot{background:var(--red)}
+  .col-head h3{font-family:var(--serif);font-weight:700;font-size:17px;letter-spacing:.1em;color:var(--ink)}
+  .list{list-style:none}
+  .list li{
+    display:grid;grid-template-columns:26px 1fr;gap:10px;
+    padding:13px 0;border-bottom:1px solid rgba(180,170,150,.32);
+    font-size:13px;line-height:1.95;color:var(--ink-2);
+  }
+  .list li .n{font-family:var(--latin);font-size:11px;color:var(--faint);letter-spacing:.08em;padding-top:2px}
+  .list li b{font-weight:500;color:var(--ink)}
+
+  /* ===== 页脚 ===== */
+  footer{padding:0 0 44px}
+  .foot-rule{height:1px;background:var(--ink)}
+  .foot-rule-2{height:3px;background:var(--ink);margin-top:3px}
+  .foot-in{
+    max-width:var(--wrap);margin:24px auto 0;padding:0 32px;
+    display:flex;flex-wrap:wrap;gap:30px;justify-content:space-between;align-items:flex-start;
+  }
+  .foot-brand{display:flex;align-items:center;gap:10px}
+  .foot-brand svg{width:24px;height:24px;opacity:.85}
+  .foot-brand .t{display:flex;flex-direction:column}
+  .foot-brand .cn{font-family:var(--serif);font-weight:700;font-size:14px;letter-spacing:.14em;color:var(--ink)}
+  .foot-brand .en{font-family:var(--latin);font-size:10px;letter-spacing:.2em;color:var(--muted)}
+  .foot-links{display:flex;flex-wrap:wrap;gap:8px 24px}
+  .foot-links a{font-size:11.5px;letter-spacing:.08em;color:var(--ink-2);border-bottom:1px solid transparent;transition:border-color .25s}
+  .foot-links a:hover{border-color:var(--ink)}
+  .impressum{
+    max-width:74em;margin:28px auto 0;padding:0 32px;
+    font-size:11px;line-height:1.95;color:var(--muted);
+  }
+  .impressum b{font-weight:500;color:var(--ink-2)}
+
+  /* ===== 响应式 ===== */
+  @media (max-width:1000px){
+    .cover-grid{grid-template-columns:1fr;gap:42px}
+    .cover-text{padding-right:0;border-right:none;padding-bottom:6px}
+    .cover-figure{padding-left:0}
+    .entries{grid-template-columns:1fr;gap:0}
+    .entry:nth-child(2){border-top:1px solid var(--rule);padding-top:32px}
+    .skin-grid{grid-template-columns:1fr;gap:30px}
+    .skin-foot{grid-template-columns:1fr;gap:16px}
+    .install-grid{grid-template-columns:1fr;gap:32px}
+    .col-grid{grid-template-columns:1fr;gap:36px}
+    .spread{padding:56px 0 62px}
+    .nav{display:none}
+    .figures{grid-template-columns:1fr 1fr;gap:16px 0}
+    .figures div:nth-child(3){border-left:none;padding-left:0}
+  }
+  @media (max-width:620px){
+    .wrap,.mast-in,.foot-in,.impressum{padding-left:20px;padding-right:20px}
+    h1{font-size:76px}
+    .standfirst{font-size:18px}
+    .mast-right .issue{display:none}
+    .term-code{font-size:11px;padding:18px}
+    .pull-in{grid-template-columns:38px 1fr;gap:14px}
+    .pull-in .mark{font-size:44px}
+    .spread-head{grid-template-columns:1fr}
+    .spread-head .sub{padding-bottom:0;margin-top:-4px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .stage img.on{animation:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- ===== 报头 ===== -->
+<header class="masthead">
+  <div class="rule-top"></div>
+  <div class="rule-mid"></div>
+  <div class="mast-in">
+    <div class="mast-brand">
+      <svg viewBox="0 0 128 128" aria-hidden="true">
+        <rect x="4" y="4" width="120" height="120" rx="30" fill="#1c5d92"/>
+        <path d="M22 84c10-12 18 12 28 0s18 12 28 0 17 8 28-3" fill="none" stroke="#f7f3ea" stroke-width="7" stroke-linecap="round"/>
+        <rect x="40" y="50" width="10" height="21" rx="5" fill="#f7f3ea" opacity=".9"/>
+        <rect x="59" y="37" width="10" height="35" rx="5" fill="#f7f3ea"/>
+        <rect x="78" y="54" width="10" height="17" rx="5" fill="#f7f3ea" opacity=".9"/>
+      </svg>
+      <div class="t"><span class="cn">听潮</span><span class="en">Tingchao</span></div>
+    </div>
+    <nav class="nav">
+      <a href="#features">专题</a>
+      <a href="#plates">图版</a>
+      <a href="#skins">纸色</a>
+      <a href="#install">安装</a>
+      <a href="#colophon">编辑说明</a>
+    </nav>
+    <div class="mast-right">
+      <span class="issue"><i></i><span>第 2.2 期</span></span>
+      <a class="gh-link" href="https://github.com/wwq0327/tingchao-bili-music" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span>源码</span>
+      </a>
+    </div>
+  </div>
+  <div class="rule-bottom"></div>
+</header>
+
+<main>
+  <!-- ===== 封面 ===== -->
+  <section class="cover" id="top">
+    <div class="wrap">
+      <div class="cover-meta">
+        <span>VOL. 02 · 2026 年 12 月 · 个人项目</span>
+        <span class="tag">封面 / Cover Story</span>
+      </div>
+
+      <div class="cover-grid">
+        <div class="cover-text">
+          <div class="kicker"><span class="bar"></span><span>本地音乐 · 桌面播放</span></div>
+          <h1>听潮</h1>
+          <div class="latin-line">A bilibili music player, kept on your desk</div>
+          <p class="standfirst">把 B 站音乐区，收进一个本地播放器。只取视频里的独立音轨，安静地播。</p>
+          <div class="lede">
+            <p><span class="dropcap">打</span>开就是列表，点一下就出声。没有推荐算法黑箱，没有云端账号，也没有「登录后才能使用」的第一屏。</p>
+            <p>收藏、喜欢、历史、歌单留在自己电脑上；用本机播放记录算出来的口味画像只在内存里跑，不落盘、不上传。</p>
+          </div>
+          <div class="cover-actions">
+            <a class="btn solid" href="#features"><span>阅读专题</span>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8h11M9 4l4 4-4 4"/></svg>
+            </a>
+            <a class="btn line" href="https://github.com/wwq0327/tingchao-bili-music" target="_blank" rel="noopener"><span>查看源码</span></a>
+          </div>
+        </div>
+
+        <figure class="cover-figure">
+          <div class="plate">
+            <div class="plate-inner">
+              <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/TLqLbLPo1oT7kwxRUChcyFQjn8c" alt="听潮发现页：华语流行分类、推荐歌单与单曲卡片">
+            </div>
+          </div>
+          <figcaption>
+            <span class="no">图 01</span>
+            <span>发现页。14 个分类，右上是搜索框与音质选择；底部是播放条。</span>
+          </figcaption>
+          <aside class="editor">
+            <span class="t">编者按</span>
+            <p>这是一个跑在自己电脑上的播放器：没有服务器要登录，也没有东西要上传。B 站只是它的曲库。</p>
+          </aside>
+        </figure>
+      </div>
+
+      <div class="figures">
+        <div><span class="v">3</span><span class="k">Linux · macOS · Windows</span></div>
+        <div><span class="v">14</span><span class="k">风格与场景分类</span></div>
+        <div><span class="v">0</span><span class="k">上传的用户数据</span></div>
+        <div><span class="v">MIT</span><span class="k">开源许可</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 引文 ===== -->
+  <section class="pull">
+    <div class="wrap">
+      <div class="pull-in">
+        <span class="mark">“</span>
+        <p>它不打算替你决定听什么，<br>只是把你听过的记住。</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap"><div style="height:1px;background:var(--rule)"></div></div>
+
+  <!-- ===== 专题 ===== -->
+  <section class="spread" id="features">
+    <div class="wrap">
+      <div class="spread-head">
+        <div class="left">
+          <div class="kicker"><span class="bar"></span><span>专题 / Features</span></div>
+          <h2>四个做法，<br>都为了少做一点。</h2>
+        </div>
+        <div class="sub">01 — Features</div>
+      </div>
+      <p class="sec-note">一个播放器该有的东西不多。下面四件事，决定了它和网页版听歌有什么不同。</p>
+
+      <div class="entries">
+        <article class="entry">
+          <span class="no">01</span>
+          <h3>只播音轨，不播画面</h3>
+          <p>播放时取视频的<b>独立音轨</b>，画面不参与。播放条上标着实测码率——B 站的标称值不一定可信，所以「最高可用」按实测择优，选出来的常常是 30216 而不是标称 132k 的 30232。另有标准、节省流量两档，选过就记住。</p>
+          <div class="note">音轨地址有时效，播放前现取；加载失败自动重取一次。</div>
+        </article>
+
+        <article class="entry">
+          <span class="no">02</span>
+          <h3>用本机记录算口味</h3>
+          <p>次数、听时长、完播、跳过这四个信号算出口味，再从「听过的内容的相似推荐」和「常听 UP 主的投稿」里取候选打分。每张卡片写着<b>推荐理由</b>；点「不感兴趣」，之后不再出现。</p>
+          <div class="note">听满 8 首、每首 30 秒后才切换为个性化。算法在 lib/taste.ts，参数集中在顶部 TUNING。</div>
+        </article>
+
+        <article class="entry">
+          <span class="no">03</span>
+          <h3>歌单分三类，不混着算</h3>
+          <p>真合集按集数、分 P 按曲目数、单 P 拼盘单独打上「拼盘」标签并用 <b>UP 主的分段</b>当曲目。拼盘最多两个，排在后面。粘一个 BV 号就能直接进详情页。</p>
+          <div class="note">歌单详情：头图、曲目数、总时长、播放全部、收藏。</div>
+        </article>
+
+        <article class="entry">
+          <span class="no">04</span>
+          <h3>皮肤是几个数字，不是主题引擎</h3>
+          <p>宣纸、夜航、青瓷三款内置。皮肤包是一个 zip，只装颜色、圆角、阴影这类外观配置；带外部引用或脚本写法的补充样式会被<b>拒绝导入</b>。可导入导出，切换不打断正在播的那一首。</p>
+          <div class="note">皮肤只换配色，不改布局与字号；格式见 docs/皮肤制作规范.md。</div>
+        </article>
+      </div>
+
+      <div class="extras">
+        <span>托盘常驻 · 右键 17 项原生菜单</span>
+        <span>定时关闭 15 / 30 / 60 分钟</span>
+        <span>倍速 0.75–2.0</span>
+        <span>断点续播</span>
+        <span>随机播放不重复</span>
+        <span>导入备份先确认、先留底</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 图版 ===== -->
+  <section class="spread plates" id="plates">
+    <div class="wrap">
+      <div class="spread-head">
+        <div class="left">
+          <div class="kicker"><span class="bar"></span><span>图版 / Plates</span></div>
+          <h2>三块屏，<br>看完就知道顺不顺手。</h2>
+        </div>
+        <div class="sub">02 — Plates</div>
+      </div>
+      <p class="sec-note">真实运行截图，不是设计稿。封面、标题与 UP 主名称归原权利人所有，仅用于说明界面。</p>
+
+      <div class="tabs" role="tablist">
+        <button class="on" data-screen="discover" role="tab" aria-selected="true">发现</button>
+        <button data-screen="playlist" role="tab" aria-selected="false">歌单</button>
+        <button data-screen="search" role="tab" aria-selected="false">搜索</button>
+      </div>
+
+      <div class="stage">
+        <div class="stage-in">
+          <img class="on" data-screen="discover" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/TLqLbLPo1oT7kwxRUChcyFQjn8c" alt="发现页：14 个分类与推荐歌单">
+          <img data-screen="playlist" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/FU9pbgeBKomzijxU0DEcqE0ynRc" alt="歌单详情页：515 集合集，按分 P 展开">
+          <img data-screen="search" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/AzNtb9ra7ohfwIxHwXSceVMVnEx" alt="搜索页：单曲与歌单，支持排序">
+        </div>
+      </div>
+      <div class="stage-cap">
+        <span class="k" id="cap-k">图 02 · 发现</span>
+        <span class="v" id="cap-v">14 个分类：10 种风格、4 个场景。滚动到底自动加载；被风控时自动降级，并在顶部说明原因。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 皮肤 ===== -->
+  <section class="spread skins" id="skins">
+    <div class="wrap">
+      <div class="spread-head">
+        <div class="left">
+          <div class="kicker"><span class="bar"></span><span>纸色 / Skins</span></div>
+          <h2>同一个播放器，三种光。</h2>
+        </div>
+        <div class="sub">03 — Skins</div>
+      </div>
+      <p class="sec-note">内置三款皮肤，切换即时生效，正在播放的歌不会断。也可以自己做一款，打包成 zip 导进来。</p>
+
+      <div class="skin-grid">
+        <figure class="skin-fig">
+          <div class="plate"><div class="inner"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QWYcb8mQyoo0vfxl3mHch5slnQd" alt="宣纸皮肤：暖白纸面"></div></div>
+          <div class="skin-cap"><span class="no">甲</span><span class="nm">宣纸</span><span class="sw" style="background:#f3efe6"></span></div>
+          <div class="skin-d">默认的暖白纸面，蓝灰色的字。长时间看也不刺眼。</div>
+        </figure>
+
+        <figure class="skin-fig">
+          <div class="plate"><div class="inner"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/MkXtbMDXkoEnpUxOkZ3c7c9knee" alt="夜航皮肤：深色界面"></div></div>
+          <div class="skin-cap"><span class="no">乙</span><span class="nm">夜航</span><span class="sw" style="background:#10151c"></span></div>
+          <div class="skin-d">深色。关灯之后用这个，屏幕会安静下来。</div>
+        </figure>
+
+        <figure class="skin-fig">
+          <div class="plate"><div class="inner"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BQo1bGibwoOIOSxXoq0chtfmnUc" alt="青瓷皮肤：低饱和灰绿"></div></div>
+          <div class="skin-cap"><span class="no">丙</span><span class="nm">青瓷</span><span class="sw" style="background:#e8efea"></span></div>
+          <div class="skin-d">低饱和的灰绿，红心与进度条也跟着收敛。</div>
+        </figure>
+      </div>
+
+      <div class="skin-foot">
+        <div><h4>怎么改</h4><p>皮肤包里是一份清单和一组颜色变量，格式见「皮肤制作规范」，照着写就行。</p></div>
+        <div><h4>能改什么</h4><p>颜色、圆角、阴影。布局、字号和背景图不在皮肤范围里。</p></div>
+        <div><h4>怎么装</h4><p>设置页「皮肤」一栏导入 zip，立即生效，重启后保持。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 安装 ===== -->
+  <section class="spread install" id="install">
+    <div class="wrap">
+      <div class="spread-head">
+        <div class="left">
+          <div class="kicker"><span class="bar"></span><span>安装 / Install</span></div>
+          <h2>没有安装包，<br>三条命令就是全部。</h2>
+        </div>
+        <div class="sub">04 — Install</div>
+      </div>
+      <p class="sec-note">仓库不含 Electron 二进制，也没有预编译的安装包。克隆下来装依赖，启动时会自己编译。</p>
+
+      <div class="install-grid">
+        <div class="term">
+          <div class="term-bar"><i></i><i></i><i></i><span>bash — tingchao</span></div>
+          <div class="term-code" id="code-block">
+            <span class="ln"><span class="pm">$</span><span class="cmd">git clone</span> <span class="arg">https://github.com/wwq0327/tingchao-bili-music.git</span></span>
+            <span class="ln"><span class="pm">$</span><span class="cmd">cd</span> <span class="arg">tingchao-bili-music</span></span>
+            <span class="ln"><span class="pm">$</span><span class="cmd">npm install</span></span>
+            <span class="ln"><span class="pm">$</span><span class="cmd">npm start</span></span>
+            <span class="ln"><span class="cmt"># 首次启动自动编译 TypeScript；国内网络可加 --registry 镜像</span></span>
+          </div>
+          <div class="term-foot">
+            <em>Node.js 18.14+ · npm</em>
+            <button class="copy" id="copy-btn">复制命令</button>
+          </div>
+        </div>
+
+        <div class="steps">
+          <div class="step">
+            <div class="k">01</div>
+            <div class="v"><b>装依赖</b>：Electron 33.4.11 与 TypeScript。国内网络慢可换 <code>registry.npmmirror.com</code>。</div>
+          </div>
+          <div class="step">
+            <div class="k">02</div>
+            <div class="v"><b>启动</b>：<code>npm start</code> 会先检查 dist 是否落后于源码，需要时增量编译，然后开窗。Linux 上托盘要桌面环境支持 SNI / AppIndicator。</div>
+          </div>
+          <div class="step">
+            <div class="k">03</div>
+            <div class="v"><b>不想开窗口</b>：<code>npm run web</code> 起一个纯网页版，本机 3100 端口。</div>
+          </div>
+          <div class="check">npm test · 83 项单元测试，不打网络<br>npm run verify · 5 个真实视频，打印实测码率<br>npm run typecheck · Node strict + 前端严格空值检查</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 编辑说明 ===== -->
+  <section class="spread colophon" id="colophon">
+    <div class="wrap">
+      <div class="spread-head">
+        <div class="left">
+          <div class="kicker"><span class="bar"></span><span>编辑说明 / Colophon</span></div>
+          <h2>什么留在本地，什么做不到。</h2>
+        </div>
+        <div class="sub">05 — Colophon</div>
+      </div>
+      <p class="sec-note">一个个人项目该讲清楚的部分。写在这里，免得装完之后才发现。</p>
+
+      <div class="col-grid">
+        <div>
+          <div class="col-head blue"><span class="dot"></span><h3>留在本地</h3></div>
+          <ul class="list">
+            <li><span class="n">01</span><span>数据目录三平台各自固定：Linux <b>~/.config/tingchao-bili-music/</b>，macOS 在 Application Support 下，Windows 在 <b>%APPDATA%</b> 下。设置页会显示实际路径。</span></li>
+            <li><span class="n">02</span><span>目录 <b>0700</b>、文件 <b>0600</b>。写入走临时文件 + fsync + 原子 rename，断电不会写出半份数据。</span></li>
+            <li><span class="n">03</span><span>登录凭证单独存 <b>credentials.json</b>，只通过 X-Bili-Cookie 请求头交给本地服务，不进 URL、日志与导出备份。</span></li>
+            <li><span class="n">04</span><span>口味画像只在内存里计算，不落盘、不上传。导出的备份文件里只有原始播放统计，没有画像结果。</span></li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="col-head warm"><span class="dot"></span><h3>需要知道</h3></div>
+          <ul class="list">
+            <li><span class="n">01</span><span><b>非官方个人项目</b>，与哔哩哔哩无关。仅用于个人本地点播，不下载或分发音轨，不绕过大会员与付费内容。</span></li>
+            <li><span class="n">02</span><span>依赖 B 站非公开接口，平台改版后签名与参数可能需要跟着更新，功能会间歇失效。</span></li>
+            <li><span class="n">03</span><span>无独立音轨、已删除、充电专属的稿子会<b>自动跳过</b>并标记；连续 3 首不可用即停止，不会空转。</span></li>
+            <li><span class="n">04</span><span>代码签名与公证尚未配置，Windows / macOS 真机与打包产物还没实测。歌词尚未实现。</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ===== 页脚 ===== -->
+<footer>
+  <div class="foot-rule"></div>
+  <div class="foot-rule-2"></div>
+  <div class="foot-in">
+    <div class="foot-brand">
+      <svg viewBox="0 0 128 128" aria-hidden="true">
+        <rect x="4" y="4" width="120" height="120" rx="30" fill="#1c5d92"/>
+        <path d="M22 84c10-12 18 12 28 0s18 12 28 0 17 8 28-3" fill="none" stroke="#f7f3ea" stroke-width="7" stroke-linecap="round"/>
+        <rect x="40" y="50" width="10" height="21" rx="5" fill="#f7f3ea" opacity=".9"/>
+        <rect x="59" y="37" width="10" height="35" rx="5" fill="#f7f3ea"/>
+        <rect x="78" y="54" width="10" height="17" rx="5" fill="#f7f3ea" opacity=".9"/>
+      </svg>
+      <div class="t"><span class="cn">听潮</span><span class="en">Tingchao · v2.2.0 · MIT</span></div>
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/wwq0327/tingchao-bili-music" target="_blank" rel="noopener">源码仓库</a>
+      <a href="https://github.com/wwq0327/tingchao-bili-music/blob/main/CHANGELOG.md" target="_blank" rel="noopener">更新日志</a>
+      <a href="https://github.com/wwq0327/tingchao-bili-music/blob/main/docs/开发文档-架构与运行.md" target="_blank" rel="noopener">架构文档</a>
+      <a href="https://github.com/wwq0327/tingchao-bili-music/blob/main/LICENSE" target="_blank" rel="noopener">MIT 许可证</a>
+    </div>
+  </div>
+  <p class="impressum"><b>听潮</b> · 非官方个人项目，与哔哩哔哩（bilibili）无关。仅用于个人本地点播，不下载或分发音轨，不绕过大会员与付费内容。界面截图中的封面、标题与 UP 主名称归原权利人所有，仅用于说明界面。Copyright © 2026 wwq0327.</p>
+</footer>
+
+<script>
+  /* ===== 图版切换 ===== */
+  var screens = {
+    discover: { k: '图 02 · 发现', v: '14 个分类：10 种风格、4 个场景。滚动到底自动加载；被风控时自动降级，并在顶部说明原因。' },
+    playlist: { k: '图 03 · 歌单', v: '515 集的合集按分 P 全部展开；单 P 拼盘则把 UP 主的分段拆成曲目，标上「拼盘」。' },
+    search:   { k: '图 04 · 搜索', v: '单曲或歌单，按综合、最新、最多播放、最多收藏排序；BV 号粘贴即解析。' }
+  };
+  var tabs = document.querySelectorAll('.tabs button');
+  var shots = document.querySelectorAll('.stage img');
+  var capK = document.getElementById('cap-k');
+  var capV = document.getElementById('cap-v');
+
+  Array.prototype.forEach.call(tabs, function (btn) {
+    btn.addEventListener('click', function () {
+      var key = btn.getAttribute('data-screen');
+      Array.prototype.forEach.call(tabs, function (b) {
+        var on = b === btn;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(shots, function (img) {
+        img.classList.toggle('on', img.getAttribute('data-screen') === key);
+      });
+      if (screens[key]) {
+        capK.textContent = screens[key].k;
+        capV.textContent = screens[key].v;
+      }
+    });
+  });
+
+  /* ===== 复制命令 ===== */
+  var copyBtn = document.getElementById('copy-btn');
+  var codeText = [
+    'git clone https://github.com/wwq0327/tingchao-bili-music.git',
+    'cd tingchao-bili-music',
+    'npm install',
+    'npm start'
+  ].join('\n');
+
+  if (copyBtn) {
+    copyBtn.addEventListener('click', function () {
+      var done = function () {
+        copyBtn.textContent = '已复制';
+        copyBtn.classList.add('done');
+        setTimeout(function () {
+          copyBtn.textContent = '复制命令';
+          copyBtn.classList.remove('done');
+        }, 1800);
+      };
+      var fallback = function () {
+        var ta = document.createElement('textarea');
+        ta.value = codeText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) {}
+        document.body.removeChild(ta);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(codeText).then(done, fallback);
+      } else {
+        fallback();
+      }
+    });
+  }
+</script>
+</body>
+</html>
