@@ -52,6 +52,7 @@ const defaultSettings = (): StoreSettings => ({
   skin: 'default',
   rate: 1,
   resume: true,
+  normalizeLoudness: false,
 });
 
 const defaultLibrary = (): StoreDb => ({

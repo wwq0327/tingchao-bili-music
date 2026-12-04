@@ -1381,6 +1381,9 @@ async function startAudio(data, seq) {
   if (seq === playSeq) state.audioRetried = false;
   // 每次换 src 后重设速率：新资源加载会回到 defaultPlaybackRate。
   if (seq === playSeq) applyRate();
+  // 响度均衡的音频图必须在用户手势内第一次建，放在播放成功之后最稳。
+  // attach 是幂等的，失败会自己降级成原生播放，这里不需要兜底分支。
+  if (seq === playSeq && window.Loudness) window.Loudness.attach(audio);
 }
 
 // 连续跳过上限：整张歌单都失效时不能无限循环下去。
@@ -1931,6 +1934,19 @@ $('rateSelect').addEventListener('change', (e) => setRate(Number(e.target.value)
 $('resumeToggle').addEventListener('change', (e) => {
   Store.setSetting('resume', Boolean(e.target.checked));
   toast(e.target.checked ? '断点续播已开启' : '断点续播已关闭');
+});
+$('loudnessToggle').addEventListener('change', (e) => {
+  const on = Boolean(e.target.checked);
+  const api = window.Loudness;
+  if (on && (!api || !api.attach(audio))) {
+    e.target.checked = false;
+    Store.setSetting('normalizeLoudness', false);
+    toast('这台设备用不了响度均衡，已保持关闭', true);
+    return;
+  }
+  Store.setSetting('normalizeLoudness', on);
+  if (api) api.setEnabled(on);
+  toast(on ? '响度均衡已开启（首次可能有一次短暂静音）' : '响度均衡已关闭');
 });
 function applyLoop() {
   const map = { list: ['repeat', '列表循环'], single: ['repeat-1', '单曲循环'], none: ['repeat-off', '不循环'] };
@@ -2584,6 +2600,8 @@ applyLoop();
 applyShuffle();
 applyRate();
 $('resumeToggle').checked = Store.getSetting('resume') !== false;
+$('loudnessToggle').checked = Store.getSetting('normalizeLoudness') === true;
+if (window.Loudness) window.Loudness.setEnabled(Store.getSetting('normalizeLoudness') === true);
 const vol = Store.getSetting('volume');
 audio.volume = typeof vol === 'number' ? vol : 0.8;
 $('volume').value = Math.round(audio.volume * 100);

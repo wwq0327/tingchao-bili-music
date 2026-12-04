@@ -70,6 +70,8 @@ const defaultDB = () => ({
     rate: 1,
     // 断点续播：同一首再次播放时接着上次位置。
     resume: true,
+    // 响度均衡：逐曲增益 + 软限幅。默认关，免得动用户听惯的声音。
+    normalizeLoudness: false,
   },
   // 断点续播位置：key 是「bvid:cid」，见 Store.resumeKey()。
   resume: {},
@@ -138,6 +140,7 @@ function migrate(input) {
   if (typeof db.settings.skin !== 'string' || !db.settings.skin) db.settings.skin = 'default';
   if (typeof db.settings.rate !== 'number' || !RATE_VALUES.includes(db.settings.rate)) db.settings.rate = 1;
   if (typeof db.settings.resume !== 'boolean') db.settings.resume = true;
+  if (typeof db.settings.normalizeLoudness !== 'boolean') db.settings.normalizeLoudness = false;
   // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
   // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
   // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。

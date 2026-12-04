@@ -260,6 +260,11 @@
         <label class="switch"><input id="resumeToggle" type="checkbox" aria-label="断点续播"><span class="track"></span></label>
       </div>
       <p class="hint">同一首再次播放时接着上次位置，并提示「从头听」；60 秒以内的短视频不记。</p>
+      <div class="setting-row">
+        <span class="setting-name">响度均衡</span>
+        <label class="switch"><input id="loudnessToggle" type="checkbox" aria-label="响度均衡"><span class="track"></span></label>
+      </div>
+      <p class="hint">把偏小声的翻唱提上来、偏炸的混音压下去，会轻微改变音色。首次开启可能有一次短暂静音。</p>
     </div>
     <div class="settings-block">
       <label>数据位置</label>
@@ -377,6 +382,7 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="/vendor/qrcode.js"></script>
+<script src="/loudness.js"></script>
 <script src="/store.js"></script>
 <script src="/app.js"></script>
 </body>

@@ -88,6 +88,8 @@ declare global {
     rate?: number;
     /** 断点续播开关；默认 true。 */
     resume?: boolean;
+    /** 响度均衡开关；默认 false。 */
+    normalizeLoudness?: boolean;
   }
 
   /** 设置页里的一款皮肤。 */
@@ -280,8 +282,17 @@ declare global {
     skipCount: number;
   }
 
+  /** public/loudness.js 暴露的响度均衡接口。 */
+  interface LoudnessApi {
+    attach(el: HTMLAudioElement): boolean;
+    setEnabled(on: boolean): void;
+    isSupported(): boolean;
+    targetGainDb(rmsDb: number): number;
+  }
+
   interface Window {
     tingchao?: TingchaoApi;
     Store?: unknown;
+    Loudness?: LoudnessApi;
   }
 }

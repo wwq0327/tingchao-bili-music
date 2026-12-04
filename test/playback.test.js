@@ -151,3 +151,32 @@ test('合并导入时续播位置取 at 较新的一条', () => {
   Store.importData(JSON.stringify(incoming), 'merge');
   assert.equal(plain(Store.getResume(key)).t, 55);
 });
+
+
+// ---------- 响度均衡：只测纯函数，音频图在 node 里没有 Web Audio ----------
+const LOUDNESS_SRC = fs.readFileSync(path.join(__dirname, '../public/loudness.js'), 'utf8');
+
+function loadLoudness() {
+  const ctx = { window: {}, console };
+  vm.createContext(ctx);
+  vm.runInContext(LOUDNESS_SRC, ctx);
+  return ctx.window.Loudness;
+}
+
+test('响度均衡：目标增益把 -20 dBFS 拉平，±6 dB 封顶', () => {
+  const L = loadLoudness();
+  assert.equal(L.targetGainDb(-20), 0, '正好达标不增益');
+  assert.equal(L.targetGainDb(-30), 6, '很小声最多提 6 dB');
+  assert.equal(L.targetGainDb(-12), -6, '很炸最多压 6 dB');
+  assert.equal(L.targetGainDb(-25), 5, '差 5 dB 就提 5');
+  assert.equal(L.targetGainDb(NaN), 0, '测不到就按原样放');
+});
+
+test('响度均衡：没有 AudioContext 时 attach 返回 false 而不是抛错', () => {
+  const L = loadLoudness();
+  const fakeAudio = { paused: true, currentTime: 0 };
+  assert.equal(L.attach(fakeAudio), false);
+  assert.equal(L.isSupported(), false);
+  // 失败后再次调用不应反复尝试建图
+  assert.equal(L.attach(fakeAudio), false);
+});
