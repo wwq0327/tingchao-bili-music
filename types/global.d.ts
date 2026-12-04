@@ -22,6 +22,8 @@ declare global {
     storeBackup(): string;
     storeFlush(): boolean;
     appLogPath(): string;
+    /** 在系统文件管理器里打开数据目录；成功返回 true。 */
+    openDataDir(): Promise<boolean>;
   }
 
   interface TrayState {

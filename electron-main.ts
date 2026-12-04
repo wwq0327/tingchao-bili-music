@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, dialog, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { createAppServer } from './lib/app-server';
 import { createStorage } from './lib/store-file';
@@ -530,6 +530,12 @@ if (!gotLock) {
   ipcMain.on('store:path', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) { event.returnValue = ''; return; }
     event.returnValue = storage.dir;
+  });
+
+  // 设置页「打开目录」：路径由主进程决定，渲染进程不能传路径进来。
+  ipcMain.handle('data-dir:open', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+    try { return (await shell.openPath(storage.dir)) === ''; } catch { return false; }
   });
 
   // 导入数据前的安全网：主进程先把自己的防抖写盘，再复制一份 library.json 到 backups/。

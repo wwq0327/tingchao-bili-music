@@ -475,7 +475,6 @@ body:not(.electron) .win-controls { display: none; }
   animation: pop .18s var(--ease);
 }
 @keyframes pop { from { transform: scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
-.modal-card.wide { width: min(560px, calc(100vw - 40px)); }
 .modal-card h2 { font-size: 15px; margin: 0 0 14px; }
 .modal-card label { display: block; font-size: 12px; font-weight: 500; margin-bottom: 5px; }
 .modal-card input[type=text], .modal-card textarea {
@@ -484,10 +483,6 @@ body:not(.electron) .win-controls { display: none; }
 }
 .modal-card input[type=text]:focus, .modal-card textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
 .hint { font-size: 11px; color: var(--ink-soft); margin: 0 0 9px; line-height: 1.6; }
-.settings-block { margin-bottom: 18px; }
-/* 设置页里的一行：左名称、右控件 */
-.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.setting-name { font-size: 12px; color: var(--ink); }
 
 /* 开关：只由变量驱动，皮肤换色时跟着变 */
 .switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
@@ -504,9 +499,84 @@ body:not(.electron) .win-controls { display: none; }
 .switch input:checked + .track { background: var(--accent); }
 .switch input:checked + .track::after { transform: translateX(14px); }
 .switch input:focus-visible + .track { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
-.data-actions { display: flex; gap: 8px; }
+/* ---------- 设置页：左栏分类 + 右侧内容 ---------- */
+.modal-card.settings-card {
+  width: min(880px, calc(100vw - 40px)); height: min(640px, calc(100vh - 40px));
+  padding: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+.settings-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 12px 22px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.settings-head h2 { margin: 0; font-size: 15px; }
+.settings-close { width: 28px; height: 28px; }
+.settings-close .ic { width: 15px; height: 15px; }
+.settings-body { display: flex; flex: 1; min-height: 0; }
+.settings-nav { width: 196px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px; border-right: 1px solid var(--line); overflow-y: auto; }
+.settings-search {
+  display: flex; align-items: center; gap: 7px; padding: 0 10px; height: 34px; border-radius: 9px;
+  background: var(--bg); border: 1px solid transparent; flex-shrink: 0;
+}
+.settings-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.settings-search .ic { width: 14px; height: 14px; color: var(--ink-faint); flex-shrink: 0; }
+.settings-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 12.5px; color: var(--ink); }
+.settings-search input::placeholder { color: var(--ink-faint); }
+.settings-nav-list { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-item {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: none; border-radius: 9px;
+  background: transparent; color: var(--ink-soft); font-size: 13px; text-align: left; cursor: pointer; width: 100%;
+  transition: background .12s var(--ease), color .12s var(--ease);
+}
+.settings-nav-item .ic { width: 16px; height: 16px; flex-shrink: 0; }
+.settings-nav-item:hover { background: var(--bg); color: var(--ink); }
+.settings-nav-item.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.settings-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-nav-more { font-size: 11px; color: var(--ink-faint); padding: 4px 10px 0 19px; }
+
+.settings-pane { flex: 1; min-width: 0; overflow-y: auto; padding: 6px 22px 22px; scroll-behavior: smooth; }
+.settings-section { margin-top: 18px; }
+.settings-cat { font-size: 12px; font-weight: 500; color: var(--ink-soft); margin: 0 0 8px 2px; }
+.settings-group { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.set-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px;
+  padding: 12px 16px; min-height: 52px;
+}
+.set-row + .set-row, details.manual-cookie + .set-row, .set-row + details.manual-cookie { border-top: 1px solid var(--line); }
+.set-row.wide { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.set-text { min-width: 0; }
+.set-name { font-size: 13px; color: var(--ink); line-height: 1.4; }
+.set-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.55; margin-top: 2px; overflow-wrap: anywhere; }
+.set-row .switch { display: inline-flex; margin-bottom: 0; }
+.set-ctl { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+.set-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-empty { text-align: center; color: var(--ink-faint); font-size: 13px; padding: 60px 0; }
+
+/* 手动填写 Cookie：整行可点，展开后在行下方显示输入区 */
+details.manual-cookie { border-top: 1px solid var(--line); }
+details.manual-cookie summary { list-style: none; cursor: pointer; user-select: none; }
+details.manual-cookie summary::-webkit-details-marker { display: none; }
+details.manual-cookie summary:hover .set-name { color: var(--accent); }
+details.manual-cookie .chev { width: 14px; height: 14px; color: var(--ink-faint); transform: rotate(180deg); transition: transform .15s var(--ease); }
+details.manual-cookie[open] .chev { transform: rotate(90deg); }
+.set-more { padding: 0 16px 14px; border-top: 0; }
+.set-more .hint { margin: 0 0 8px; }
+.set-more textarea { width: 100%; }
+/* 设置页里的登录区：未登录是一个按钮，已登录是一枚带退出按钮的名片 */
+.login-box .btn { white-space: nowrap; }
+.login-box .login-user { padding: 6px 8px 6px 6px; gap: 9px; }
+.login-box .avatar { width: 30px; height: 30px; font-size: 13px; }
+.login-box .login-name { font-size: 12.5px; }
+.login-box .login-sub { display: none; }
+
+/* 窗口较窄：左栏变成顶部一行横向标签 */
+@media (max-width: 720px) {
+  .settings-body { flex-direction: column; }
+  .settings-nav { width: auto; flex-direction: row; align-items: center; gap: 8px; padding: 10px 14px; border-right: none; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  .settings-search { display: none; }
+  .settings-nav-list { flex-direction: row; gap: 4px; }
+  .settings-nav-item { width: auto; white-space: nowrap; padding: 6px 10px; }
+  .settings-pane { padding: 4px 14px 18px; }
+}
+
 /* 皮肤列表：每款一张小卡，预览图在上，名称与操作在下 */
-.skin-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.skin-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .skin-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); }
 .skin-item.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
 .skin-preview { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--cover-gradient); display: block; }
@@ -554,10 +624,8 @@ body:not(.electron) .win-controls { display: none; }
 .fav-album-item .check .ic { width: 13px; height: 13px; }
 
 /* 登录 */
-.login-box { margin-bottom: 6px; }
+.login-box { margin: 0; }
 .login-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.login-note { font-size: 12px; color: var(--ink-soft); }
-.login-hint { margin-top: 10px; }
 .login-user {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
@@ -571,10 +639,6 @@ body:not(.electron) .win-controls { display: none; }
 .login-name { font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
 .vip-tag { font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--gold-soft); color: var(--gold); }
 .login-sub { font-size: 11px; color: var(--ink-soft); margin-top: 3px; }
-.manual-cookie { margin-top: 10px; }
-.manual-cookie summary { font-size: 11px; color: var(--ink-faint); cursor: pointer; user-select: none; margin-bottom: 8px; }
-.manual-cookie summary:hover { color: var(--accent); }
-.manual-actions { margin-top: 8px; }
 .qr-card { width: min(320px, calc(100vw - 40px)); text-align: center; }
 .qr-stage {
   position: relative; width: 232px; height: 232px; margin: 4px auto 12px;

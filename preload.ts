@@ -23,6 +23,7 @@ const api: TingchaoApi = {
   storeFlush: () => ipcRenderer.sendSync('store:flush'),
   // 设置页展示用：打包后没有终端，错误只落在 logs/app.log，用户反馈时要能自己找到
   appLogPath: () => ipcRenderer.sendSync('app-log:path'),
+  openDataDir: () => ipcRenderer.invoke('data-dir:open'),
 };
 
 contextBridge.exposeInMainWorld('tingchao', api);

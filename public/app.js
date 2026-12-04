@@ -1918,12 +1918,21 @@ function toggleShuffle() {
 $('shuffleBtn').addEventListener('click', toggleShuffle);
 
 function cycleLoop() {
-  const next = state.loop === 'list' ? 'single' : state.loop === 'single' ? 'none' : 'list';
+  cycleLoopTo(state.loop === 'list' ? 'single' : state.loop === 'single' ? 'none' : 'list');
+}
+function cycleLoopTo(next) {
   state.loop = next;
   applyLoop();
   Store.setSetting('loop', next);
+  $('setLoop').value = next;
   reportTraySoon();
 }
+$('setLoop').addEventListener('change', (e) => {
+  const v = e.target.value;
+  if (v !== 'list' && v !== 'single' && v !== 'none') return;
+  cycleLoopTo(v);
+  toast(`循环方式：${$('setLoop').selectedOptions[0].textContent}`);
+});
 $('loopBtn').addEventListener('click', cycleLoop);
 $('rateBtn').addEventListener('click', (e) => {
   // Shift+点击直接回原速：比一路循环点回去快，也不占快捷键。
@@ -1955,11 +1964,15 @@ function applyLoop() {
   $('loopBtn').title = `循环模式：${label}（点击切换）`;
   audio.loop = state.loop === 'single';
 }
-$('quality').addEventListener('change', (e) => {
-  Store.setSetting('quality', e.target.value);
+function setQuality(value) {
+  Store.setSetting('quality', value);
+  $('quality').value = value;
+  $('setQuality').value = value;
   toast('音质已切换，下一首生效');
   reportTraySoon();
-});
+}
+$('quality').addEventListener('change', (e) => setQuality(e.target.value));
+$('setQuality').addEventListener('change', (e) => setQuality(e.target.value));
 $('likeBtn').addEventListener('click', () => toggleLike(state.current));
 $('favBtn').addEventListener('click', showFavModal);
 $('closeFavBtn').addEventListener('click', () => $('favModal').classList.add('hidden'));
@@ -2065,11 +2078,7 @@ function renderLoginBox() {
     return;
   }
   box.innerHTML = `
-    <div class="login-row">
-      <button id="qrLoginBtn" class="btn primary">${icon('qr')}扫码登录</button>
-      <span class="login-note">用手机 B 站 App 扫一下，不用复制任何内容</span>
-    </div>
-    <p class="hint login-hint">登录后搜索和翻页不容易被风控拦截；大会员账号还能请求无损音质。不登录也可以正常使用。</p>`;
+    <button id="qrLoginBtn" class="btn primary" title="用手机 B 站 App 扫一下，不用复制任何内容">${icon('qr')}扫码登录</button>`;
   $('qrLoginBtn').addEventListener('click', openQrLogin);
 }
 
@@ -2213,22 +2222,19 @@ let skinList = [];
 
 function loadStyleLink(id, href) {
   return new Promise((resolve) => {
-    let link = /** @type {HTMLLinkElement | null} */ (document.getElementById(id));
-    if (!link) {
-      link = document.createElement('link');
-      link.id = id;
-      link.rel = 'stylesheet';
-      link.setAttribute('data-skin', '');
-      document.head.appendChild(link);
-    }
-    if (link.dataset.href === href) return resolve(true);
+    // 每次都新建链接：给已经加载完的 <link> 换地址时样式会生效，但不会再触发 load，切换就会一直等。
+    document.getElementById(id)?.remove();
+    const link = document.createElement('link');
+    link.id = id;
+    link.rel = 'stylesheet';
+    link.setAttribute('data-skin', '');
     const finish = (ok) => { link.removeEventListener('load', onLoad); link.removeEventListener('error', onErr); resolve(ok); };
     const onLoad = () => finish(true);
     const onErr = () => { link.remove(); finish(false); };
     link.addEventListener('load', onLoad);
     link.addEventListener('error', onErr);
-    link.dataset.href = href;
     link.href = href;
+    document.head.appendChild(link);
   });
 }
 
@@ -2349,7 +2355,119 @@ $('skinImportFile').addEventListener('change', async (e) => {
   }
 });
 
+// ---------- 设置页：左栏分类、搜索、记住上次位置 ----------
+const SETTINGS_ICONS = { play: 'music', look: 'disc', data: 'list', account: 'qr' };
+/** 本次运行期间上次停留的分类；不写入数据文件。 */
+let settingsLastKey = 'play';
+let settingsScrollTick = false;
+/** 点了某个分类后记住它：内容不够长时那个分类可能滚不到顶上，高亮仍以点了的为准，直到用户自己滚动。 */
+let settingsLockKey = '';
+
+/** @returns {HTMLElement[]} */
+function settingsSections() {
+  return /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#settingsPane .settings-section')]);
+}
+
+function renderSettingsNav() {
+  const box = $('settingsNav');
+  box.textContent = '';
+  for (const sec of settingsSections()) {
+    const key = /** @type {HTMLElement} */ (sec).dataset.key || '';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'settings-nav-item' + (key === settingsLastKey ? ' on' : '');
+    btn.dataset.key = key;
+    btn.innerHTML = icon(SETTINGS_ICONS[/** @type {keyof typeof SETTINGS_ICONS} */ (key)] || 'settings');
+    const label = document.createElement('span');
+    label.textContent = /** @type {HTMLElement} */ (sec).dataset.title || key;
+    btn.appendChild(label);
+    btn.addEventListener('click', () => { settingsLockKey = key; openSettingsSection(key); });
+    box.appendChild(btn);
+  }
+}
+
+/** 把右侧内容滚到某个分类。instant 为 true 时不做滚动动画（打开设置页时恢复位置用）。 */
+function openSettingsSection(key, instant = false) {
+  const pane = $('settingsPane');
+  const sec = settingsSections().find((el) => /** @type {HTMLElement} */ (el).dataset.key === key) || settingsSections()[0];
+  if (!sec) return;
+  if (instant) pane.style.scrollBehavior = 'auto';
+  pane.scrollTop = Math.max(0, sec.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - 6);
+  if (instant) pane.style.scrollBehavior = '';
+  if (instant) settingsLockKey = /** @type {HTMLElement} */ (sec).dataset.key || '';
+  markSettingsSection(/** @type {HTMLElement} */ (sec).dataset.key || '');
+}
+
+function markSettingsSection(key) {
+  settingsLastKey = key;
+  for (const btn of document.querySelectorAll('#settingsNav .settings-nav-item')) {
+    btn.classList.toggle('on', /** @type {HTMLElement} */ (btn).dataset.key === key);
+  }
+}
+
+// 滚动时高亮：取内容区顶部附近最后一个已经过的分类。
+$('settingsPane').addEventListener('scroll', () => {
+  if (settingsScrollTick) return;
+  settingsScrollTick = true;
+  requestAnimationFrame(() => {
+    settingsScrollTick = false;
+    if (settingsLockKey) return;
+    const pane = $('settingsPane');
+    const top = pane.getBoundingClientRect().top + 48;
+    let current = '';
+    for (const sec of settingsSections()) {
+      if (/** @type {HTMLElement} */ (sec).classList.contains('hidden')) continue;
+      if (/** @type {HTMLElement} */ (sec).getBoundingClientRect().top <= top) current = /** @type {HTMLElement} */ (sec).dataset.key || '';
+    }
+    // 已经滚到底时，高亮最后一个可见分类（内容不够长时它到不了顶上）
+    if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) {
+      const visible = settingsSections().filter((el) => !/** @type {HTMLElement} */ (el).classList.contains('hidden'));
+      current = visible.length ? (/** @type {HTMLElement} */ (/** @type {HTMLElement} */ (visible[visible.length - 1])).dataset.key || '') : '';
+    }
+    if (current) markSettingsSection(current);
+  });
+});
+// 用户自己滚动（滚轮、拖滚动条、键盘）后，恢复按位置高亮。
+for (const ev of ['wheel', 'pointerdown']) $('settingsPane').addEventListener(ev, () => { settingsLockKey = ''; }, { passive: true });
+$('settingsPane').addEventListener('keydown', (e) => { if (/^(Arrow|Page|Home|End|Space)/.test(e.key)) settingsLockKey = ''; });
+
+/** 搜索：只留下标题或说明里含关键字的行；分类里一行都不剩就整张卡片隐藏。 */
+function filterSettings(query) {
+  const q = query.trim().toLowerCase();
+  let shown = 0;
+  for (const sec of settingsSections()) {
+    let rows = 0;
+    for (const row of sec.querySelectorAll('.set-row')) {
+      const hit = !q || (row.textContent || '').toLowerCase().includes(q);
+      // details 的 summary 行要连同整块一起显示或隐藏
+      const target = row.tagName === 'SUMMARY' ? /** @type {HTMLElement} */ (row.parentElement) : row;
+      target.classList.toggle('hidden', !hit);
+      if (hit) rows++;
+    }
+    sec.classList.toggle('hidden', rows === 0);
+    shown += rows;
+    const btn = document.querySelector(`#settingsNav .settings-nav-item[data-key="${/** @type {HTMLElement} */ (sec).dataset.key}"]`);
+    if (btn) btn.classList.toggle('hidden', rows === 0);
+  }
+  $('settingsEmpty').classList.toggle('hidden', shown > 0);
+  $('settingsPane').scrollTop = 0;
+}
+$('settingsSearch').addEventListener('input', (e) => filterSettings(/** @type {HTMLInputElement} */ (e.target).value));
+
+// 「打开目录」只在桌面版且有数据目录时显示；网页模式下隐藏。
+if (bridge && typeof bridge.openDataDir === 'function' && typeof Store.dataDir === 'function' && Store.dataDir()) {
+  $('openDataDirBtn').addEventListener('click', async () => {
+    const ok = await bridge.openDataDir();
+    if (!ok) toast('没能打开数据目录，可以按上面的路径手动找过去', true);
+  });
+} else {
+  $('openDataDirBtn').classList.add('hidden');
+}
+
 function openSettings() {
+  $('settingsSearch').value = '';
+  filterSettings('');
+  renderSettingsNav();
   renderSkins(); fetchSkins().then(renderSkins).catch(() => {});
   $('cookieInput').value = Store.getSetting('cookie');
   const dir = typeof Store.dataDir === 'function' ? Store.dataDir() : '';
@@ -2363,6 +2481,8 @@ function openSettings() {
 }
 $('settingsBtn').addEventListener('click', openSettings);
 $('closeModalBtn').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
+// 点卡片以外的遮罩区域关闭；点卡片内部不关闭。
+$('settingsModal').addEventListener('click', (e) => { if (e.target === $('settingsModal')) $('settingsModal').classList.add('hidden'); });
 $('saveCookieBtn').addEventListener('click', async () => {
   const normalized = normalizeCookie($('cookieInput').value);
   if (normalized === null) { toast('没找到 SESSDATA，请检查粘贴的内容', true); return; }
@@ -2595,6 +2715,8 @@ if (isElectron && bridge) {
 // ---------- 初始化 ----------
 
 $('quality').value = Store.getSetting('quality') || 'auto';
+$('setQuality').value = $('quality').value;
+$('setLoop').value = ['list', 'single', 'none'].includes(state.loop) ? state.loop : 'list';
 $('feedOrder').value = Store.getSetting('feedOrder') || 'foryou';
 applyLoop();
 applyShuffle();
