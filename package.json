@@ -10,7 +10,7 @@
     "start": "node scripts/start.js",
     "web": "node scripts/build.js && node dist/server.js",
     "verify": "node scripts/build.js && node dist/verify.js",
-    "test": "node scripts/build.js && node --test \"test/*.test.js\"",
+    "test": "node --check public/app.js && node --check public/store.js && node --check public/loudness.js && node scripts/build.js && node --test \"test/*.test.js\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json",
     "icons": "node scripts/make-icons-run.js",
     "pack": "node scripts/build.js && electron-builder --dir",
