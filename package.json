@@ -19,7 +19,7 @@
     "dist:mac": "node scripts/build.js && electron-builder --mac"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18.14"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

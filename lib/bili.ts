@@ -117,7 +117,11 @@ function readDeviceFile(): string | null {
 
 function writeDeviceFile(cookie: string): void {
   try {
-    fs.writeFileSync(deviceFile(), JSON.stringify({ cookie, createdAt: new Date().toISOString() }, null, 2));
+    const file = deviceFile();
+    // 权限与同目录的 credentials.json 一致（0600）。writeFileSync 的 mode 只在创建时生效，
+    // 所以对已存在的文件要补一次 chmod，否则老用户升级后权限不会变。
+    fs.writeFileSync(file, JSON.stringify({ cookie, createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+    try { fs.chmodSync(file, 0o600); } catch { /* 某些文件系统不支持，忽略 */ }
   } catch { /* 目录不可写时退化为内存态，不影响本次运行 */ }
 }
 

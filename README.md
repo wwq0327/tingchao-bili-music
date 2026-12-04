@@ -38,6 +38,19 @@ bash scripts/install-desktop.sh   # 生成 Linux 桌面入口（见下）
 
 `web` 与 `verify` 会先按需编译，再运行 `dist/` 下的产物。
 
+### 打包（electron-builder）
+
+```bash
+npm run icons        # 重新生成 build/ 下的应用图标（icns / ico / 各尺寸 png）
+npm run pack         # 只打目录版，不出安装包，调试打包结果用
+npm run dist         # 按当前平台出安装包，产物在 release/
+npm run dist:linux   # AppImage + deb
+npm run dist:win     # NSIS 安装包（x64）
+npm run dist:mac     # dmg
+```
+
+打包配置在 `package.json` 的 `build` 段（appId `com.wwq0327.tingchao`，产物名 `tingchao-<版本>-<系统>-<架构>`）。首次打包需要联网下载 electron-builder 资源；`release/` 已被 git 忽略。代码签名、公证与自动更新尚未配置。
+
 ### Linux 桌面入口（仅 Linux 需要）
 
 macOS/Windows 直接 `npm start` 即可，不需要这一步。

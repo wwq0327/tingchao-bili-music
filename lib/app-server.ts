@@ -67,6 +67,8 @@ const audioRegistry = new Map<string, AudioEntry>();
 function registerAudio(entry: { urls: string[]; cookie: string }): string {
   const id = crypto.randomBytes(12).toString('hex');
   audioRegistry.set(id, { ...entry, ts: Date.now() });
+  // 超出上限时淘汰 ts 最小的一项。ts 由 lookupAudio 持续刷新，所以这里淘汰的是
+  // 「最久没被访问」的，而不是「最早登记」的——正在播的曲目不会被挤掉。
   if (audioRegistry.size > AUDIO_MAX) {
     const oldest = [...audioRegistry.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
     if (oldest) audioRegistry.delete(oldest[0]);
@@ -78,7 +80,12 @@ function lookupAudio(id: string | null): AudioEntry | null {
   if (!id) return null;
   const entry = audioRegistry.get(id);
   if (!entry) return null;
-  if (Date.now() - entry.ts > AUDIO_TTL) { audioRegistry.delete(id); return null; }
+  const now = Date.now();
+  if (now - entry.ts > AUDIO_TTL) { audioRegistry.delete(id); return null; }
+  // 访问即刷新时间戳，ts 因此表示「最后访问时间」，registerAudio 里按 ts 淘汰最旧项就成了 LRU。
+  // 不刷新的话淘汰顺序是注册序：长时间播放后最早登记的 id 可能正是正在播的那首，
+  // 被淘汰后中途 404。播放中浏览器会持续发 Range 请求，每次都会走到这里。
+  entry.ts = now;
   return entry;
 }
 
@@ -619,7 +626,22 @@ export function createAppServer(options: AppServerOptions): http.Server {
     return json(res, 200, await login.pollQr(key));
   }
 
+  // 只认本机回环的 Host。不校验的话，攻击者可以让自己控制的域名解析到 127.0.0.1，
+  // 再诱导浏览器访问 http://evil.com:<port>/，从而读到本机的歌单与登录态（DNS rebinding）。
+  // listen 本来就只绑 127.0.0.1，Electron 与 npm run web 用的都是 127.0.0.1，不会误伤。
+  const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+  // 注意别和上面的 hostAllowed(hostname, list) 重名：同作用域里同名函数声明会互相覆盖。
+  function isLoopbackHost(req: http.IncomingMessage): boolean {
+    const raw = (req.headers.host || '').trim();
+    if (!raw) return false;
+    // IPv6 形式是 [::1]:port，不能按最后一个冒号切
+    const hostname = raw.startsWith('[') ? raw.slice(0, raw.indexOf(']') + 1) : raw.split(':')[0];
+    return ALLOWED_HOSTS.has(hostname);
+  }
+
   const server = http.createServer(async (req, res) => {
+    if (!isLoopbackHost(req)) return json(res, 403, { error: '非法 Host', code: 'BAD_REQUEST', kind: 'skip' });
     const u = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     try {
       switch (u.pathname) {

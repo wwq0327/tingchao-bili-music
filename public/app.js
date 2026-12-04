@@ -258,11 +258,11 @@ function trackRow(ep, i) {
 }
 
 function renderSkeleton(el, n) {
-  el.innerHTML = Array.from({ length: n }, () => `<div class="skel"><div class="skel-cover"></div><div class="skel-line w60"></div><div class="skel-line w40"></div><div style="height:12px"></div></div>`).join('');
+  el.innerHTML = Array.from({ length: n }, () => `<div class="skel"><div class="skel-cover"></div><div class="skel-line w60"></div><div class="skel-line w40"></div><div class="skel-gap"></div></div>`).join('');
 }
 
 function renderEmpty(el, title, sub = '') {
-  el.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${icon('music')}<div>${escapeHtml(title)}</div><div style="font-size:12px;color:var(--ink-faint)">${escapeHtml(sub)}</div></div>`;
+  el.innerHTML = `<div class="empty-state full-row">${icon('music')}<div>${escapeHtml(title)}</div><div class="empty-sub">${escapeHtml(sub)}</div></div>`;
 }
 
 function updatePlayingCard() {
@@ -410,7 +410,7 @@ async function loadPlaylists() {
   p.loading = true;
   p.category = cat;
   $('playlistSection').classList.remove('hidden');
-  $('playlistRow').innerHTML = Array.from({ length: 4 }, () => '<div class="skel" style="height:76px"></div>').join('');
+  $('playlistRow').innerHTML = Array.from({ length: 4 }, () => '<div class="skel skel-row"></div>').join('');
   try {
     const data = await api('/api/playlists', { category: cat, limit: 8 });
     if (cat !== state.category) return;
@@ -535,7 +535,7 @@ async function openPlaylist(bvid, { bypassCache = false } = {}) {
   state.search.seq += 1;
   state.search.loading = false;
   showView('playlist');
-  $('playlistHero').innerHTML = '<div class="skel" style="width:200px;height:125px;border-radius:14px"></div><div class="skel" style="flex:1;height:125px;border-radius:14px"></div>';
+  $('playlistHero').innerHTML = '<div class="skel skel-hero-cover"></div><div class="skel skel-hero-main"></div>';
   $('playlistTracks').innerHTML = '';
   state.playlist = { loading: true, seedBvid: bvid, title: '', episodes: [] };
   breadcrumb('歌单');
@@ -671,7 +671,7 @@ function seekTo(bvid, sec) {
 }
 
 function renderEmptyText(text) {
-  return `<div class="empty-state" style="grid-column:1/-1">${escapeHtml(text)}</div>`;
+  return `<div class="empty-state full-row">${escapeHtml(text)}</div>`;
 }
 
 // ---------- 列表视图：喜欢 / 历史 / 专辑 ----------
@@ -924,8 +924,16 @@ async function loadChapters(bvid, cid) {
 function renderTicks() {
   const el = $('chapterTicks');
   const dur = audio.duration || state.current?.duration || 0;
-  if (!dur || !state.chapters.length) { el.innerHTML = ''; return; }
-  el.innerHTML = state.chapters.map((c) => `<i style="left:${Math.min(99, (c.from / dur) * 100)}%" title="${escapeHtml(c.title)}"></i>`).join('');
+  el.textContent = '';
+  if (!dur || !state.chapters.length) return;
+  // 用 CSSOM 设 left 而不是内联 style 属性：CSP 收紧 style-src 后 HTML 的 style 属性会被拒，
+  // 而 el.style.left 这类 CSSOM 操作不受该指令限制。
+  for (const c of state.chapters) {
+    const tick = document.createElement('i');
+    tick.style.left = `${Math.min(99, (c.from / dur) * 100)}%`;
+    tick.title = c.title || '';
+    el.appendChild(tick);
+  }
 }
 
 function playPause() {
