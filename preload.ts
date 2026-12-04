@@ -17,6 +17,10 @@ const api: TingchaoApi = {
   storeLoad: () => ipcRenderer.sendSync('store:load'),
   storeSave: (db) => ipcRenderer.send('store:save', db),
   storePath: () => ipcRenderer.sendSync('store:path'),
+  // 导入前调用：主进程先落盘再把 library.json 复制到 backups/，返回备份路径（失败为空串）
+  storeBackup: () => ipcRenderer.sendSync('store:backup'),
+  // 导入后调用：把主进程防抖里的改动立刻写盘，刷新页面才不会读到旧文件
+  storeFlush: () => ipcRenderer.sendSync('store:flush'),
 };
 
 contextBridge.exposeInMainWorld('tingchao', api);

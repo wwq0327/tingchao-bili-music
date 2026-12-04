@@ -18,10 +18,12 @@ const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const SAVE_DEBOUNCE_MS = 300;
 const LOG_MAX_BYTES = 256 * 1024;
+const BACKUP_KEEP = 3;
 
 export interface StoragePaths {
   library: string;
   credentials: string;
+  backups: string;
   log: string;
 }
 
@@ -36,6 +38,7 @@ export interface Storage {
   load(): StoreLoadResult;
   scheduleSave(db: StoreDb): void;
   flush(): boolean;
+  backup(): string;
 }
 
 const defaultSettings = (): StoreSettings => ({
@@ -102,6 +105,7 @@ export function createStorage(options: StorageOptions): Storage {
   const { dir } = options;
   const libraryPath = path.join(dir, 'library.json');
   const credentialsPath = path.join(dir, 'credentials.json');
+  const backupsDir = path.join(dir, 'backups');
   const logPath = path.join(dir, 'logs', 'store.log');
 
   let pendingDb: StoreDb | null = null;
@@ -170,7 +174,22 @@ export function createStorage(options: StorageOptions): Storage {
     writeJsonAtomic(credentialsPath, credentials);
   }
 
-  const paths: StoragePaths = { library: libraryPath, credentials: credentialsPath, log: logPath };
+  // 把防抖窗口里挂着的改动立刻写盘。flush() 与 backup() 共用。
+  function flushPending(): boolean {
+    if (timer) { clearTimeout(timer); timer = null; }
+    const snapshot = pendingDb;
+    pendingDb = null;
+    if (!snapshot) return true;
+    try {
+      writeNow(snapshot);
+      return true;
+    } catch (err) {
+      logError('退出前写入失败', err);
+      return false;
+    }
+  }
+
+  const paths: StoragePaths = { library: libraryPath, credentials: credentialsPath, backups: backupsDir, log: logPath };
 
   return {
     dir,
@@ -222,16 +241,36 @@ export function createStorage(options: StorageOptions): Storage {
     },
 
     flush(): boolean {
-      if (timer) { clearTimeout(timer); timer = null; }
-      const snapshot = pendingDb;
-      pendingDb = null;
-      if (!snapshot) return true;
+      return flushPending();
+    },
+
+    // 导入前的安全网。先把主进程防抖里的改动落盘，再把当前 library.json 复制一份到 backups/，
+    // 只保留最近 BACKUP_KEEP 份。只备份业务数据：credentials.json 不复制，凭证不该散到多处。
+    // 返回备份文件路径；还没有 library.json 时返回空串。
+    backup(): string {
+      flushPending();
+      if (!fs.existsSync(libraryPath)) return '';
       try {
-        writeNow(snapshot);
-        return true;
+        fs.mkdirSync(backupsDir, { recursive: true, mode: DIR_MODE });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        let target = path.join(backupsDir, `library-${stamp}.json`);
+        for (let n = 1; fs.existsSync(target) && n < 100; n += 1) {
+          target = path.join(backupsDir, `library-${stamp}-${n}.json`);
+        }
+        fs.copyFileSync(libraryPath, target);
+        try { fs.chmodSync(target, FILE_MODE); } catch { /* 某些文件系统不支持 */ }
+
+        const kept = fs.readdirSync(backupsDir)
+          .filter((name) => /^library-.*\.json$/.test(name))
+          .map((name) => ({ name, mtime: fs.statSync(path.join(backupsDir, name)).mtimeMs }))
+          .sort((a, b) => b.mtime - a.mtime);
+        for (const old of kept.slice(BACKUP_KEEP)) {
+          try { fs.unlinkSync(path.join(backupsDir, old.name)); } catch { /* 删不掉不影响本次备份 */ }
+        }
+        return target;
       } catch (err) {
-        logError('退出前写入失败', err);
-        return false;
+        logError('备份失败', err);
+        return '';
       }
     },
   };

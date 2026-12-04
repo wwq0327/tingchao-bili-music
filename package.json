@@ -2,14 +2,21 @@
   "name": "tingchao-bili-music",
   "version": "2.2.0",
   "private": true,
-  "description": "听潮 · B 站音乐桌面播放器（Electron + 原生 JavaScript，无前端框架与打包步骤）",
+  "description": "听潮 · B 站音乐桌面播放器（Electron + TypeScript 主进程 + 原生前端）",
   "main": "dist/electron-main.js",
+  "author": "wwq0327 <wwq0327@users.noreply.github.com>",
   "scripts": {
     "build": "node scripts/build.js --force",
     "start": "node scripts/start.js",
     "web": "node scripts/build.js && node dist/server.js",
     "verify": "node scripts/build.js && node dist/verify.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json",
+    "icons": "node scripts/make-icons-run.js",
+    "pack": "node scripts/build.js && electron-builder --dir",
+    "dist": "node scripts/build.js && electron-builder",
+    "dist:linux": "node scripts/build.js && electron-builder --linux",
+    "dist:win": "node scripts/build.js && electron-builder --win",
+    "dist:mac": "node scripts/build.js && electron-builder --mac"
   },
   "engines": {
     "node": ">=18"
@@ -17,11 +24,74 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "electron": "33.4.11",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.3"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/wwq0327/tingchao-bili-music.git"
+  },
+  "build": {
+    "appId": "com.wwq0327.tingchao",
+    "productName": "听潮",
+    "artifactName": "tingchao-${version}-${os}-${arch}.${ext}",
+    "copyright": "Copyright © 2026 wwq0327",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "public/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo",
+      "icon": "build/icons",
+      "executableName": "tingchao-bili-music",
+      "synopsis": "B 站音乐桌面播放器",
+      "desktop": {
+        "entry": {
+          "Name": "听潮 · B站音乐",
+          "Comment": "B 站音乐视频独立播放器，支持收藏、喜欢与历史记录",
+          "Categories": "AudioVideo;Audio;Player;",
+          "StartupWMClass": "tingchao-bili-music"
+        }
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "听潮",
+      "artifactName": "tingchao-${version}-setup.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.icns",
+      "category": "public.app-category.music"
+    }
   }
 }

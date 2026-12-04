@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as cache from './cache';
-import { DEVICE_FILE } from './paths';
+import { deviceFile } from './paths';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const REFERER = 'https://www.bilibili.com/';
@@ -106,7 +106,7 @@ let deviceLoading: Promise<string> | null = null;
 
 function readDeviceFile(): string | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(DEVICE_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(deviceFile(), 'utf8'));
     if (raw?.cookie) return raw.cookie;
   } catch { /* 首次运行没有文件，正常 */ }
   return null;
@@ -114,7 +114,7 @@ function readDeviceFile(): string | null {
 
 function writeDeviceFile(cookie: string): void {
   try {
-    fs.writeFileSync(DEVICE_FILE, JSON.stringify({ cookie, createdAt: new Date().toISOString() }, null, 2));
+    fs.writeFileSync(deviceFile(), JSON.stringify({ cookie, createdAt: new Date().toISOString() }, null, 2));
   } catch { /* 目录不可写时退化为内存态，不影响本次运行 */ }
 }
 
@@ -145,7 +145,7 @@ async function ensureDevice(): Promise<string> {
 
 async function refreshDevice(): Promise<string> {
   deviceCookie = null;
-  try { fs.unlinkSync(DEVICE_FILE); } catch { /* 没有就算了 */ }
+  try { fs.unlinkSync(deviceFile()); } catch { /* 没有就算了 */ }
   navCache = null;
   return ensureDevice();
 }

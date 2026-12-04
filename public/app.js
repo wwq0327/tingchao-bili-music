@@ -137,7 +137,6 @@ const state = {
   loop: Store.getSetting('loop') || 'list',
   audioRetried: false,
   pendingSeek: null,
-  retryAfter: 0,
   skipCount: 0,
 };
 
@@ -770,10 +769,27 @@ function setPlayIcon(playing) {
   $('playBtn').innerHTML = icon(playing ? 'pause' : 'play', playing ? 'is-pause' : '');
 }
 
+// 切歌或重新解析前把旧音轨彻底停掉。
+// 不停的话，解析期间旧歌还在播而界面已经显示新歌；解析失败后 playPause() 还会误把旧歌暂停，
+// 「稍后点播放键重试」的提示也就落空（audio.src 仍是旧地址、audio.error 为 null）。
+// 用 removeAttribute + load() 回到空态：不能写 audio.src = ''，那会被解析成文档地址并触发 error 事件。
+function stopAudio() {
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  state.audioRetried = false;
+  $('seek').value = '0';
+  $('seek').style.setProperty('--pct', '0%');
+  $('currentTime').textContent = '0:00';
+  $('remainTime').textContent = '';
+  setPlayIcon(false);
+}
+
 async function playIndex(i) {
   const track = state.queue[i];
   if (!track) return;
   const seq = ++playSeq;
+  stopAudio(); // 旧音轨立刻停，界面与实际播放状态保持一致
   state.index = i;
   state.current = { ...track };
   state.chapters = [];
@@ -843,7 +859,8 @@ function handlePlayFailure(err, track, seq) {
     return;
   }
   // retry 类：不切歌，提示后等用户按播放键重试。
-  state.retryAfter = Date.now() + 3000;
+  // 音轨已经停掉且地址清空，playPause() 会走「重新解析当前曲目」分支，提示才是真的。
+  stopAudio();
   toast(`暂时无法播放（${err.code || 'RETRY'}）：${err.message}。稍后点播放键重试`, true, 5000);
 }
 
@@ -1502,19 +1519,69 @@ $('exportBtn').addEventListener('click', () => {
   toast('数据已导出');
 });
 $('importBtn').addEventListener('click', () => $('importFile').click());
+
+// 导入走「校验 → 确认 → 备份 → 应用」四步。直接覆盖太危险：选错文件就是一次不可逆的数据丢失。
+const IMPORT_MAX_BYTES = 20 * 1024 * 1024;
+let pendingImportText = '';
+
+function summarizeImport(parsed) {
+  const albums = Array.isArray(parsed.albums) ? parsed.albums : [];
+  const tracks = albums.reduce((n, a) => n + (Array.isArray(a && a.tracks) ? a.tracks.length : 0), 0);
+  const liked = Array.isArray(parsed.liked) ? parsed.liked.length : 0;
+  const history = Array.isArray(parsed.history) ? parsed.history.length : 0;
+  const playlists = Array.isArray(parsed.savedPlaylists) ? parsed.savedPlaylists.length : 0;
+  return `这份备份里有：专辑 ${albums.length} 个（共 ${tracks} 首）、喜欢 ${liked} 条、历史 ${history} 条、收藏歌单 ${playlists} 个。`;
+}
+
 $('importFile').addEventListener('change', (e) => {
-  const file = e.target.files[0];
+  const input = /** @type {HTMLInputElement} */ (e.target);
+  const file = input.files && input.files[0];
+  input.value = ''; // 清掉选择，同一个文件可以再选一次
   if (!file) return;
+  if (file.size > IMPORT_MAX_BYTES) { toast('文件太大，不像是听潮的备份文件', true); return; }
   const reader = new FileReader();
+  reader.onerror = () => toast('导入失败：读取文件出错', true);
   reader.onload = () => {
-    try {
-      Store.importData(reader.result);
-      toast('导入成功，正在刷新');
-      setTimeout(() => location.reload(), 600);
-    } catch (err) { toast('导入失败：' + err.message, true); }
+    const text = String(reader.result || '');
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { toast('导入失败：不是合法的 JSON 文件', true); return; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.albums)) {
+      toast('导入失败：文件格式不正确（缺少专辑数据）', true);
+      return;
+    }
+    pendingImportText = text;
+    $('importSummary').textContent = summarizeImport(parsed);
+    $('importBackupNote').textContent = Store.dataDir()
+      ? '导入前会自动把当前数据备份到数据目录的 backups/（保留最近 3 份）。「覆盖导入」替换本机全部歌单、喜欢与历史；「合并导入」只并入新内容，设置与登录状态保持本机不变。'
+      : '浏览器模式无法自动备份，建议先点「导出数据」留一份。「覆盖导入」替换本机全部数据；「合并导入」只并入新内容。';
+    $('importModal').classList.remove('hidden');
   };
   reader.readAsText(file);
 });
+
+function applyImport(mode) {
+  const text = pendingImportText;
+  pendingImportText = '';
+  $('importModal').classList.add('hidden');
+  if (!text) return;
+  Store.flushNow(); // 渲染层与主进程两层防抖都落盘，备份拿到的才是最新数据
+  const backup = Store.backupNow();
+  try {
+    Store.importData(text, mode);
+  } catch (err) {
+    toast('导入失败：' + err.message, true);
+    return;
+  }
+  Store.flushNow(); // 导入结果立刻落盘，否则 600ms 后刷新会读到旧文件
+  toast(backup ? '导入成功，已备份原数据，正在刷新' : '导入成功，正在刷新');
+  setTimeout(() => location.reload(), 600);
+}
+$('cancelImportBtn').addEventListener('click', () => {
+  pendingImportText = '';
+  $('importModal').classList.add('hidden');
+});
+$('mergeImportBtn').addEventListener('click', () => applyImport('merge'));
+$('replaceImportBtn').addEventListener('click', () => applyImport('replace'));
 document.querySelectorAll('.modal').forEach((modal) => {
   modal.addEventListener('click', (e) => {
     if (e.target !== modal) return;

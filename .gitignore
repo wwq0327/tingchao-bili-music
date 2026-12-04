@@ -5,6 +5,11 @@ launch-status.json
 dist/
 *.tsbuildinfo
 
+# electron-builder 产物：安装包体积大，且每次构建都会重写，不能进仓库
+release/
+*.blockmap
+latest*.yml
+
 # 这张预览图含真实 B 站登录二维码（qrcode_key），不随公开仓库发布；
 # 公开版本使用 docs/界面预览-扫码登录-脱敏.png
 docs/界面预览-扫码登录.png

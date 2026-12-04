@@ -2,11 +2,11 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, dialog } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { createAppServer } from './lib/app-server';
 import { createStorage } from './lib/store-file';
-import { PUBLIC_DIR, LAUNCH_STATUS_FILE } from './lib/paths';
+import { PUBLIC_DIR, launchStatusFile } from './lib/paths';
 
 // Linux 强制走 XWayland（X11 后端）。原生 Wayland 下 setPosition() 被合成器忽略、
 // right-click 事件不派发、focus() 无法抢前台，导致托盘弹窗定位失效、右键无反应、
@@ -32,6 +32,11 @@ try {
   const message = err instanceof Error ? err.message : String(err);
   console.error(`[store] 固定数据目录失败，沿用默认路径：${message}`);
 }
+
+// 打包后项目根在 app.asar 里，是只读的：device.json（设备指纹）和
+// launch-status.json（启动自检）都不能再往那里写。这里把可写目录指给 userData，
+// lib/paths 在首次访问时才读这个变量，所以放在 import 之后设置也来得及。
+process.env.TINGCHAO_DATA_DIR = app.getPath('userData');
 
 // 文件存储：library.json（业务数据）+ credentials.json（登录凭证），与页面地址解耦
 const storage = createStorage({ dir: app.getPath('userData') });
@@ -69,20 +74,30 @@ function startEmbeddedServer(): Promise<number> {
 
 function writeStatus(payload: unknown): void {
   try {
-    fs.writeFileSync(LAUNCH_STATUS_FILE, JSON.stringify(payload, null, 2));
+    fs.writeFileSync(launchStatusFile(), JSON.stringify(payload, null, 2));
   } catch { /* 状态文件只是自检用，写失败不影响启动 */ }
 }
 
 // ---------- 主窗口 ----------
+
+// nativeImage.createFromPath 走的是 Chromium 的文件读取层，不认识 asar 包内路径：
+// 打包后它不会报错，只会返回空图，窗口图标和托盘图标一起消失。
+// 统一自己读字节再 createFromBuffer，开发态和打包态行为一致。
+function loadPng(file: string): Electron.NativeImage {
+  try {
+    const image = nativeImage.createFromBuffer(fs.readFileSync(file));
+    if (!image.isEmpty()) return image;
+  } catch { /* 文件缺失或损坏都退到空图，由调用方决定降级 */ }
+  return nativeImage.createEmpty();
+}
 
 function createMainWindow(): void {
   // 图标以 NativeImage 形式传入（字符串路径在部分平台会被忽略）。
   // 注意：XWayland 下 Electron 33 并不会把它写进窗口的 _NET_WM_ICON（实测为空），
   // Linux dock / alt-tab 实际取的是同名 .desktop 里的 Icon；
   // 这个参数主要对 Windows 的窗口图标和任务栏生效。
-  const iconPng = path.join(PUBLIC_DIR, 'icons', 'app-256.png');
-  const iconImage = nativeImage.createFromPath(iconPng);
-  const icon = iconImage.isEmpty() ? path.join(PUBLIC_DIR, 'icon.svg') : iconImage;
+  const iconImage = loadPng(path.join(PUBLIC_DIR, 'icons', 'app-256.png'));
+  const icon = iconImage.isEmpty() ? undefined : iconImage;
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -175,10 +190,10 @@ function hideToTray(): void {
 
 function buildTrayImage(): Electron.NativeImage | null {
   const dir = path.join(PUBLIC_DIR, 'icons');
-  const img = nativeImage.createFromPath(path.join(dir, 'tray-22.png'));
+  const img = loadPng(path.join(dir, 'tray-22.png'));
   if (img.isEmpty()) return null;
   try {
-    const hq = nativeImage.createFromPath(path.join(dir, 'tray-22@2x.png'));
+    const hq = loadPng(path.join(dir, 'tray-22@2x.png'));
     if (!hq.isEmpty()) img.addRepresentation({ scaleFactor: 2, buffer: hq.toPNG() });
   } catch { /* 高清版缺失不影响常规 DPI */ }
   // macOS 菜单栏图标按模板渲染（随浅色/深色模式反色），彩色图标在深色栏里会糊成一团
@@ -388,7 +403,21 @@ if (!gotLock) {
   app.on('second-instance', () => showWindow());
 
   app.whenReady().then(async () => {
-    serverPort = await startEmbeddedServer();
+    // 启动失败必须让用户看见：内嵌服务起不来时既没有窗口也没有托盘，
+    // 不兜底的话进程会静静挂在后台，像什么都没发生。
+    try {
+      serverPort = await startEmbeddedServer();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      writeStatus({ ok: false, stage: 'server', error: message, time: new Date().toISOString() });
+      console.error(`内嵌服务启动失败：${message}`);
+      dialog.showErrorBox(
+        '听潮无法启动',
+        `内嵌服务没能启动：${message}\n\n请确认本机回环地址 127.0.0.1 可用后重新打开。`,
+      );
+      app.quit();
+      return;
+    }
 
     let trayReady = false;
     try {
@@ -399,9 +428,25 @@ if (!gotLock) {
     }
     if (!trayReady) tray = null;
 
-    createMainWindow();
+    try {
+      createMainWindow();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      writeStatus({ ok: false, stage: 'window', error: message, time: new Date().toISOString() });
+      console.error(`主窗口创建失败：${message}`);
+      dialog.showErrorBox('听潮无法启动', `主窗口创建失败：${message}`);
+      app.quit();
+      return;
+    }
 
     app.on('activate', () => showWindow());
+  }).catch((err: unknown) => {
+    // 兜住 whenReady 链上任何意料之外的抛出，避免变成静默的 unhandled rejection。
+    const message = err instanceof Error ? err.message : String(err);
+    writeStatus({ ok: false, stage: 'startup', error: message, time: new Date().toISOString() });
+    console.error(`启动过程异常：${message}`);
+    try { dialog.showErrorBox('听潮无法启动', `启动过程出现异常：${message}`); } catch { /* 弹不出来也只能退出 */ }
+    app.quit();
   });
 
   ipcMain.on('window-minimize', () => {
@@ -436,6 +481,30 @@ if (!gotLock) {
   ipcMain.on('store:path', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) { event.returnValue = ''; return; }
     event.returnValue = storage.dir;
+  });
+
+  // 导入数据前的安全网：主进程先把自己的防抖写盘，再复制一份 library.json 到 backups/。
+  ipcMain.on('store:backup', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) { event.returnValue = ''; return; }
+    try {
+      event.returnValue = storage.backup();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[store] 备份失败：${message}`);
+      event.returnValue = '';
+    }
+  });
+
+  // 导入后立刻落盘：渲染层刷新页面前调用，避免读到还在防抖窗口里的旧文件。
+  ipcMain.on('store:flush', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) { event.returnValue = false; return; }
+    try {
+      event.returnValue = storage.flush();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[store] 立即写入失败：${message}`);
+      event.returnValue = false;
+    }
   });
 
   ipcMain.on('tray:state', (event, payload) => {

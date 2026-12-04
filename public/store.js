@@ -133,6 +133,14 @@ function saveDB() {
   pendingWrite();
 }
 
+// 整体替换数据时必须同时换掉模块级 db：saveDB()/flushSave() 读的是它，
+// 只改 Store.db 会让写盘写回旧对象（导入功能此前就是这样静默失效的）。
+// Store 在下面才声明，函数在调用时已经初始化，不存在暂时性死区问题。
+function setDb(next) {
+  db = next;
+  Store.db = next;
+}
+
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
@@ -152,10 +160,91 @@ function normalize(track) {
   };
 }
 
+/**
+ * 合并两份数据：专辑按「id 且同名」或「同名」归并，曲目、喜欢、历史按 bvid 去重取并集，
+ * 收藏歌单按 id 取并集。设置与登录凭证一律保留本机（base），只把对方的业务数据并进来。
+ * @param {StoreDb} base
+ * @param {StoreDb} incoming
+ * @returns {StoreDb}
+ */
+function mergeDb(base, incoming) {
+  const albums = base.albums.map((a) => ({ ...a, tracks: [...a.tracks] }));
+  for (const inc of incoming.albums) {
+    if (!inc || !Array.isArray(inc.tracks)) continue;
+    const target = albums.find((a) => a.id === inc.id && a.name === inc.name)
+      || albums.find((a) => a.name === inc.name);
+    if (target) {
+      for (const t of inc.tracks) {
+        if (!t || !t.bvid) continue;
+        if (!target.tracks.some((x) => x.bvid === t.bvid)) target.tracks.push(normalize(t));
+      }
+    } else {
+      albums.push({
+        id: uid(),
+        name: inc.name || '导入的专辑',
+        tracks: inc.tracks.filter((t) => t && t.bvid).map(normalize),
+        createdAt: inc.createdAt || Date.now(),
+      });
+    }
+  }
+
+  /** @param {any[]} a @param {any[]} b */
+  const unionByBvid = (a, b) => {
+    const seen = new Set(a.map((t) => t.bvid));
+    const out = [...a];
+    for (const t of b) {
+      if (!t || !t.bvid || seen.has(t.bvid)) continue;
+      seen.add(t.bvid);
+      out.push(t);
+    }
+    return out;
+  };
+
+  const history = unionByBvid(base.history, incoming.history)
+    .sort((x, y) => (y.playedAt || 0) - (x.playedAt || 0))
+    .slice(0, 500);
+
+  const savedPlaylists = [...base.savedPlaylists];
+  const seenPl = new Set(savedPlaylists.map((p) => String(p.id)));
+  for (const p of incoming.savedPlaylists) {
+    if (!p || !p.id || seenPl.has(String(p.id))) continue;
+    seenPl.add(String(p.id));
+    savedPlaylists.push(p);
+  }
+
+  return {
+    ...base,
+    version: SCHEMA_VERSION,
+    albums,
+    liked: unionByBvid(base.liked, incoming.liked),
+    history,
+    savedPlaylists,
+    // 音质、音量、循环、上次专辑与登录态都保持本机
+    settings: { ...base.settings },
+    stats: {
+      totalPlayed: Math.max(base.stats?.totalPlayed || 0, incoming.stats?.totalPlayed || 0),
+    },
+  };
+}
+
 const Store = {
   db: loadDB(),
 
   persist() { saveDB(); },
+
+  // 一路送到磁盘：渲染层防抖 + 主进程防抖都清掉。导入前后都要调用 ——
+  // 导入前保证备份是最新数据，导入后保证 600ms 的刷新不会读到旧文件。
+  flushNow() {
+    flushSave();
+    if (!useFile || !storeBridge || typeof storeBridge.storeFlush !== 'function') return;
+    try { storeBridge.storeFlush(); } catch { /* 主进程会记到 logs/store.log */ }
+  },
+
+  // 导入前备份当前数据。只有文件存储能备份；浏览器模式返回空串，由界面提示先手动导出。
+  backupNow() {
+    if (!useFile || !storeBridge || typeof storeBridge.storeBackup !== 'function') return '';
+    try { return storeBridge.storeBackup() || ''; } catch { return ''; }
+  },
 
   // 数据文件所在目录；浏览器模式下为空。设置页用来展示「数据位置」
   dataDir() {
@@ -293,12 +382,18 @@ const Store = {
     return JSON.stringify(copy, null, 2);
   },
 
-  importData(json) {
+  // mode: 'replace' 整体覆盖（默认）；'merge' 与本机数据合并，只并入业务数据。
+  importData(json, mode = 'replace') {
     const parsed = migrate(JSON.parse(json));
     if (!parsed.albums || !Array.isArray(parsed.albums)) throw new Error('文件格式不正确');
-    parsed.settings.cookie = this.db.settings.cookie;
-    parsed.settings.loginUser = this.db.settings.loginUser;
-    this.db = parsed;
+    const base = db || defaultDB();
+    if (mode === 'merge') {
+      setDb(mergeDb(base, parsed));
+    } else {
+      parsed.settings.cookie = base.settings.cookie;
+      parsed.settings.loginUser = base.settings.loginUser;
+      setDb(parsed);
+    }
     saveDB();
     return true;
   },

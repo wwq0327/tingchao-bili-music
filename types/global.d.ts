@@ -19,6 +19,8 @@ declare global {
     storeLoad(): StoreLoadResult | null;
     storeSave(db: StoreDb): void;
     storePath(): string;
+    storeBackup(): string;
+    storeFlush(): boolean;
   }
 
   interface TrayState {
@@ -99,7 +101,7 @@ declare global {
     db: StoreDb | null;
     fromFile: boolean;
     dir: string;
-    paths: { library: string; credentials: string; log: string };
+    paths: { library: string; credentials: string; backups: string; log: string };
     schemaVersion: number;
   }
 
@@ -201,7 +203,6 @@ declare global {
     loop: string;
     audioRetried: boolean;
     pendingSeek: number | null;
-    retryAfter: number;
     skipCount: number;
   }
 
