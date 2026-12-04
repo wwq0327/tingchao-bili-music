@@ -427,6 +427,7 @@ function sanitizeState(payload: unknown): TrayState {
     shuffle: Boolean(s.shuffle),
     sleepTimer: s.sleepTimer === 'track' ? 'track' : Math.max(0, Math.floor(num(s.sleepTimer))),
     queueLength: Math.max(0, Math.floor(num(s.queueLength))),
+    bg: typeof s.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.bg) ? s.bg : undefined,
     view: str(s.view, 20),
   };
 }
@@ -562,6 +563,8 @@ if (!gotLock) {
   ipcMain.on('tray:state', (event, payload) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     trayState = sanitizeState(payload);
+    // 窗口底色跟随皮肤：否则启动和调整窗口大小时会露出默认的灰白底
+    if (trayState.bg && mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(trayState.bg);
     // 影响文案的字段变化时才重建 dbusmenu；播放进度每秒上报不会触发。
     refreshContextMenu();
   });

@@ -1388,6 +1388,7 @@ function collectTrayState() {
     shuffle: state.shuffle,
     sleepTimer: sleepTimer.mode === 'track' ? 'track' : sleepTimer.mode === 'minutes' ? sleepTimer.minutes : 0,
     queueLength: state.queue.length,
+    bg: skinBackgroundColor(),
     view: state.view,
   };
 }
@@ -2063,7 +2064,150 @@ function closeQrLogin() {
 }
 
 // 设置弹窗
+// ---------- 皮肤 ----------
+/** @type {SkinEntry[]} 页面启动时从本地服务取一次，设置页打开时再刷新 */
+let skinList = [];
+
+function loadStyleLink(id, href) {
+  return new Promise((resolve) => {
+    let link = /** @type {HTMLLinkElement | null} */ (document.getElementById(id));
+    if (!link) {
+      link = document.createElement('link');
+      link.id = id;
+      link.rel = 'stylesheet';
+      link.setAttribute('data-skin', '');
+      document.head.appendChild(link);
+    }
+    if (link.dataset.href === href) return resolve(true);
+    const finish = (ok) => { link.removeEventListener('load', onLoad); link.removeEventListener('error', onErr); resolve(ok); };
+    const onLoad = () => finish(true);
+    const onErr = () => { link.remove(); finish(false); };
+    link.addEventListener('load', onLoad);
+    link.addEventListener('error', onErr);
+    link.dataset.href = href;
+    link.href = href;
+  });
+}
+
+async function fetchSkins() {
+  const res = await fetch('/api/skins', { headers: apiHeaders() });
+  const data = await unwrap(res);
+  skinList = Array.isArray(data.skins) ? data.skins : [];
+  return skinList;
+}
+
+/** 切换皮肤：换根元素标记与样式链接，不刷新页面，播放不中断。加载失败时回落到默认皮肤。 */
+async function applySkin(id) {
+  const target = id && id !== 'default' ? id : null;
+  if (!target) {
+    document.documentElement.removeAttribute('data-skin');
+    for (const link of document.querySelectorAll('link[data-skin]')) link.remove();
+    Store.setSetting('skin', 'default');
+    reportTray();
+    return true;
+  }
+  const entry = skinList.find((s) => s.id === target);
+  document.documentElement.dataset.skin = target;
+  const stamp = Date.now(); // 皮肤文件不缓存；重新导入同名皮肤后也能立刻看到新样式
+  if (!await loadStyleLink('skinTheme', `/skins/${target}/theme.css?v=${stamp}`)) {
+    toast(`皮肤「${entry ? entry.name : target}」加载失败，已回到默认皮肤`);
+    return applySkin('default');
+  }
+  // 不在列表里（例如刚被删除）时也试一次补充样式，没有这个文件就忽略
+  if (!entry || entry.hasStyle) await loadStyleLink('skinExtra', `/skins/${target}/style.css?v=${stamp}`);
+  else $('skinExtra')?.remove();
+  Store.setSetting('skin', target);
+  reportTray();
+  return true;
+}
+
+function skinBackgroundColor() {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v : '';
+}
+
+function renderSkins() {
+  const box = $('skinList');
+  box.textContent = '';
+  let current = Store.getSetting('skin') || 'default';
+  for (const s of skinList) {
+    const item = document.createElement('div');
+    item.className = 'skin-item' + (s.id === current ? ' on' : '');
+    item.setAttribute('role', 'listitem');
+    // 有预览图用预览图（默认皮肤是程序自带的一张截图）；没有就用清单里的底色和强调色拼个色块，不留坏图
+    const shot = s.hasPreview
+      ? (() => { const img = document.createElement('img'); img.className = 'skin-preview'; img.alt = ''; img.src = s.id === 'default' ? '/skin-default.png' : `/skins/${s.id}/preview.png?v=${Date.now()}`; return img; })()
+      : (() => { const sw = document.createElement('div'); sw.className = 'skin-preview'; sw.style.background = `linear-gradient(135deg, ${s.bg} 0 58%, ${s.accent} 58% 100%)`; return sw; })();
+    const meta = document.createElement('div');
+    meta.className = 'skin-meta';
+    const name = document.createElement('div');
+    name.className = 'skin-name';
+    name.textContent = s.name + (s.id === current ? '（使用中）' : '');
+    const sub = document.createElement('div');
+    sub.className = 'skin-sub';
+    sub.textContent = [s.author, s.version, s.builtin ? '内置' : ''].filter(Boolean).join(' · ');
+    meta.append(name, sub);
+    const act = document.createElement('div');
+    act.className = 'skin-act';
+    if (s.id !== current) {
+      const use = document.createElement('button');
+      use.className = 'btn ghost';
+      use.textContent = '应用';
+      use.addEventListener('click', async () => { await applySkin(s.id); renderSkins(); });
+      act.appendChild(use);
+    }
+    if (s.id !== 'default') {
+      const exp = document.createElement('button');
+      exp.className = 'btn ghost';
+      exp.textContent = '导出';
+      exp.addEventListener('click', () => {
+        const a = document.createElement('a');
+        a.href = `/api/skins/export?id=${encodeURIComponent(s.id)}`;
+        a.download = `tingchao-skin-${s.id}.zip`;
+        a.click();
+      });
+      act.appendChild(exp);
+    }
+    if (!s.builtin) {
+      const del = document.createElement('button');
+      del.className = 'btn ghost';
+      del.textContent = '删除';
+      del.addEventListener('click', async () => {
+        try {
+          await apiPost('/api/skins/delete', {}, { id: s.id });
+          if (s.id === current) await applySkin('default');
+          current = Store.getSetting('skin') || 'default';
+          toast(`已删除皮肤「${s.name}」`);
+          await fetchSkins();
+          renderSkins();
+        } catch (err) { toast(err.message || '删除皮肤失败', true); }
+      });
+      act.appendChild(del);
+    }
+    item.append(shot, meta, act);
+    box.appendChild(item);
+  }
+}
+
+$('skinImportBtn').addEventListener('click', () => $('skinImportFile').click());
+$('skinImportFile').addEventListener('change', async (e) => {
+  const file = /** @type {HTMLInputElement} */ (e.target).files?.[0];
+  /** @type {HTMLInputElement} */ (e.target).value = '';
+  if (!file) return;
+  try {
+    const res = await fetch('/api/skins/import', { method: 'POST', headers: apiHeaders(), body: await file.arrayBuffer() });
+    const data = await unwrap(res);
+    await fetchSkins();
+    await applySkin(data.skin.id);
+    renderSkins();
+    toast(`已导入并启用皮肤「${data.skin.name}」`);
+  } catch (err) {
+    toast(`导入失败：${err.message || '皮肤包无效'}`, true, 6000);
+  }
+});
+
 function openSettings() {
+  renderSkins(); fetchSkins().then(renderSkins).catch(() => {});
   $('cookieInput').value = Store.getSetting('cookie');
   const dir = typeof Store.dataDir === 'function' ? Store.dataDir() : '';
   const logPath = bridge && typeof bridge.appLogPath === 'function' ? bridge.appLogPath() : '';
@@ -2317,6 +2461,8 @@ $('volume').value = Math.round(audio.volume * 100);
 renderSubNav();
 
 (async () => {
+  await fetchSkins().catch(() => {}); // 先定皮肤再画首页，避免启动时先闪一下默认配色
+  await applySkin(Store.getSetting('skin'));
   resetFeed();
   await initCategories();
   $('feedTitle').textContent = currentCategory().name;

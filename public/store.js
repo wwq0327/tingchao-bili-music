@@ -12,7 +12,7 @@
 // v1（无 version）→ v2：补 savedPlaylists，音质枚举 normal/high 折叠为 auto。
 // v2 → v3：补 playStats / disliked / settings.feedOrder，并从 history 反推一次初始统计。
 const DB_KEY = 'bili-music-desktop-v1';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const QUALITY_VALUES = ['auto', 'standard', 'low'];
 const FEED_ORDER_VALUES = ['foryou', 'totalrank', 'pubdate', 'click'];
 
@@ -54,6 +54,7 @@ const defaultDB = () => ({
     loop: 'list',
     feedOrder: 'foryou',
     shuffle: false,
+    skin: 'default',
   },
 });
 
@@ -99,6 +100,9 @@ function migrate(input) {
   // 这里不逐条迁移；升版本号是为了让备份文件如实记录数据形状。
   // 以后 schema 有变更，在此按 fromVersion < N 追加分支；不要回头改已有分支
 
+  // v4 → v5：settings 增加 skin（当前皮肤 id），由下面合并设置时的兜底处理。
+  // 皮肤可能已被删除，这里不校验是否存在，由页面在加载失败时回落到默认皮肤。
+
   if (!Array.isArray(db.albums) || !db.albums.length) db.albums = base.albums;
   if (!Array.isArray(db.liked)) db.liked = [];
   if (!Array.isArray(db.history)) db.history = [];
@@ -109,6 +113,7 @@ function migrate(input) {
   if (!QUALITY_VALUES.includes(db.settings.quality)) db.settings.quality = 'auto';
   if (!FEED_ORDER_VALUES.includes(db.settings.feedOrder)) db.settings.feedOrder = 'foryou';
   if (typeof db.settings.shuffle !== 'boolean') db.settings.shuffle = false;
+  if (typeof db.settings.skin !== 'string' || !db.settings.skin) db.settings.skin = 'default';
   // 已废弃的两个字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
   // 必须显式删——上面的 { ...base, ...src } 会把旧数据里的残留原样带回来。
   // 走宽松视图：这两个字段已不在 StoreDb 类型里，直接 delete 会被类型检查拦下。

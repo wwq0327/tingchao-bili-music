@@ -21,8 +21,8 @@ function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tingchao-store-'));
 }
 
-test('SCHEMA_VERSION 已是 4', () => {
-  assert.equal(SCHEMA_VERSION, 4);
+test('SCHEMA_VERSION 已是 5', () => {
+  assert.equal(SCHEMA_VERSION, 5);
 });
 
 test('没有 library.json 时返回 fromFile=false', () => {

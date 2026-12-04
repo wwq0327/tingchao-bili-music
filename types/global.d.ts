@@ -37,6 +37,8 @@ declare global {
     shuffle?: boolean;
     /** 定时关闭：0 关闭；正整数为分钟数；'track' 为播完当前这首。 */
     sleepTimer?: number | 'track';
+    /** 当前皮肤的背景色（十六进制），主进程用来设置窗口底色 */
+    bg?: string;
     queueLength: number;
     view: string;
   }
@@ -80,6 +82,21 @@ declare global {
     feedOrder: string;
     /** 随机播放：入队时把当前曲之后的顺序打乱。 */
     shuffle?: boolean;
+    /** 当前皮肤 id；default 表示内置默认配色。 */
+    skin?: string;
+  }
+
+  /** 设置页里的一款皮肤。 */
+  interface SkinEntry {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    builtin: boolean;
+    hasStyle: boolean;
+    hasPreview: boolean;
+    bg: string;
+    accent: string;
   }
 
   // 播放统计。独立一张表而不是塞进 history：history 有 500 条上限会淘汰老条目，

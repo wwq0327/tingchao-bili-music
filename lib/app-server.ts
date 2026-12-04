@@ -12,6 +12,8 @@ import * as login from './login';
 import * as appLog from './app-log';
 import * as coverCache from './cover-cache';
 import * as taste from './taste';
+import * as skins from './skins';
+import { dataDir, PROJECT_ROOT } from './paths';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -167,6 +169,98 @@ export function createAppServer(options: AppServerOptions): http.Server {
       });
       res.end(data);
     });
+  }
+
+  // ---------- 皮肤 ----------
+  const SKIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+  const builtinSkinDir = (id: string) => path.join(rootDir, 'skins', id);
+  const userSkinDir = (id: string) => path.join(dataDir(), 'skins', id);
+
+  // 皮肤要求的最低版本要和当前版本比；读不到版本号时跳过这项检查，而不是把所有皮肤都拒掉
+  const appVersion = (() => {
+    try { return (JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')) as { version?: string }).version || null; }
+    catch { return null; }
+  })();
+
+  interface SkinEntry {
+    id: string; name: string; version: string; author: string; builtin: boolean;
+    hasStyle: boolean; hasPreview: boolean;
+    /** 清单里的底色与强调色，没有预览图时用来拼色块 */
+    bg: string; accent: string;
+  }
+
+  const DEFAULT_SKIN = { bg: '#f4f6fa', accent: '#1d5fa6' };
+
+  function readSkinEntry(id: string, dir: string, builtin: boolean): SkinEntry | null {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, 'skin.json'), 'utf8'));
+      const check = skins.validateManifest(m);
+      if (!check.manifest || check.manifest.id !== id) return null;
+      const has = (f: string) => fs.existsSync(path.join(dir, f));
+      return { id, name: check.manifest.name, version: check.manifest.version, author: check.manifest.author || '',
+        builtin, hasStyle: has('style.css'), hasPreview: has('preview.png'),
+        bg: check.manifest.tokens.bg || DEFAULT_SKIN.bg, accent: check.manifest.tokens.accent || DEFAULT_SKIN.accent };
+    } catch { return null; }
+  }
+
+  function listSkinEntries(): SkinEntry[] {
+    const out: SkinEntry[] = [{ id: 'default', name: '听潮（默认）', version: '', author: '', builtin: true, hasStyle: false, hasPreview: true, ...DEFAULT_SKIN }];
+    const seen = new Set(['default']);
+    for (const [base, builtin] of [[builtinSkinDir(''), true], [path.join(dataDir(), 'skins'), false]] as [string, boolean][]) {
+      let names: string[] = [];
+      try { names = fs.readdirSync(base); } catch { /* 目录还不存在 */ }
+      for (const id of names) {
+        if (seen.has(id) || !SKIN_ID_RE.test(id)) continue;
+        const entry = readSkinEntry(id, path.join(base, id), builtin);
+        if (entry) { out.push(entry); seen.add(id); }
+      }
+    }
+    return out;
+  }
+
+  function sendSkinFile(res: http.ServerResponse, file: string, type: string): boolean {
+    if (!fs.existsSync(file)) return false;
+    const data = fs.readFileSync(file);
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+    res.end(data);
+    return true;
+  }
+
+  async function apiSkinImport(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    await new Promise<void>((resolve) => {
+      req.on('data', (c: Buffer) => { size += c.length; if (size <= skins.MAX_SKIN_ZIP_BYTES) chunks.push(c); });
+      req.on('end', resolve); req.on('error', resolve); req.on('close', resolve);
+    });
+    if (size > skins.MAX_SKIN_ZIP_BYTES) return json(res, 413, { error: `皮肤包超过 ${skins.MAX_SKIN_ZIP_BYTES / 1024 / 1024} MB` });
+    const result = skins.importSkinArchive(Buffer.concat(chunks), appVersion || '0.0.0');
+    if (!result.skin) return json(res, 400, { error: result.errors.join('；') });
+    const { manifest, style, preview } = result.skin;
+    if (!appVersion && manifest.minAppVersion) return json(res, 400, { error: '当前无法确认应用版本，不能导入带版本要求的皮肤' });
+    if (fs.existsSync(builtinSkinDir(manifest.id))) return json(res, 400, { error: `「${manifest.name}」与内置皮肤重名，请改一个 id` });
+    const dir = userSkinDir(manifest.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'skin.json'), JSON.stringify(manifest, null, 2) + '\n');
+    if (style !== null) fs.writeFileSync(path.join(dir, 'style.css'), style);
+    if (preview) fs.writeFileSync(path.join(dir, 'preview.png'), preview);
+    const entry = readSkinEntry(manifest.id, dir, false);
+    return entry ? json(res, 200, { skin: entry }) : json(res, 500, { error: '皮肤已写入，但读取失败' });
+  }
+
+  async function apiSkinDelete(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve) => {
+      req.on('data', (c: Buffer) => chunks.push(c)); req.on('end', resolve); req.on('error', resolve);
+    });
+    let id = '';
+    try { id = String((JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { id?: unknown }).id || ''); } catch { /* 下面按非法 id 处理 */ }
+    if (!SKIN_ID_RE.test(id) || id === 'default') return json(res, 400, { error: '皮肤 id 不合法' });
+    if (fs.existsSync(builtinSkinDir(id))) return json(res, 400, { error: '内置皮肤不能删除' });
+    if (!fs.existsSync(userSkinDir(id))) return json(res, 404, { error: '皮肤不存在' });
+    fs.rmSync(userSkinDir(id), { recursive: true, force: true });
+    return json(res, 200, { ok: true });
   }
 
   // 上游 body 转发。客户端断开（切歌、拖动进度）时立刻取消上游，
@@ -678,12 +772,56 @@ export function createAppServer(options: AppServerOptions): http.Server {
         case '/api/logout':
           if (req.method !== 'POST') return json(res, 405, { error: '不支持的请求方法' });
           return json(res, 200, { ok: true, cleared: clearAudioCookie(cookieOf(req)) });
+        case '/api/skins':
+          if (req.method !== 'GET') return json(res, 405, { error: '不支持的请求方法' });
+          return json(res, 200, { skins: listSkinEntries() });
+        case '/api/skins/export': {
+          if (req.method !== 'GET') return json(res, 405, { error: '不支持的请求方法' });
+          const id = u.searchParams.get('id') || '';
+          if (!SKIN_ID_RE.test(id) || id === 'default') return json(res, 400, { error: '皮肤 id 不合法' });
+          const dir = fs.existsSync(userSkinDir(id)) ? userSkinDir(id) : builtinSkinDir(id);
+          const files: Record<string, Buffer> = {};
+          for (const f of ['skin.json', 'style.css', 'preview.png'] as const) {
+            const full = path.join(dir, f);
+            if (f !== 'skin.json' && !fs.existsSync(full)) continue;
+            try { files[`${id}/${f}`] = fs.readFileSync(full); } catch { return json(res, 404, { error: '皮肤不存在' }); }
+          }
+          if (!fs.existsSync(path.join(dir, 'skin.json'))) return json(res, 404, { error: '皮肤不存在' });
+          const zip = skins.buildZip(files);
+          res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': zip.length, 'Cache-Control': 'no-store',
+            'Content-Disposition': `attachment; filename="tingchao-skin-${id}.zip"` });
+          return res.end(zip);
+        }
+        case '/api/skins/import':
+          if (req.method !== 'POST') return json(res, 405, { error: '不支持的请求方法' });
+          return await apiSkinImport(req, res);
+        case '/api/skins/delete':
+          if (req.method !== 'POST') return json(res, 405, { error: '不支持的请求方法' });
+          return await apiSkinDelete(req, res);
         case '/audio':
           return await proxyAudio(req, res, u, req.method === 'HEAD');
         case '/image':
           return await proxyImage(req, res, u);
         default:
-          if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(res, u.pathname);
+          if (req.method === 'GET' || req.method === 'HEAD') {
+            // 皮肤文件：theme.css 由清单生成；style.css / preview.png 用户皮肤在数据目录，内置皮肤走 public/skins
+            const sm = /^\/skins\/([a-z0-9][a-z0-9-]{1,39})\/(theme\.css|style\.css|preview\.png)$/.exec(u.pathname);
+            if (sm) {
+              const [, id, file] = sm;
+              const dir = fs.existsSync(userSkinDir(id)) ? userSkinDir(id) : builtinSkinDir(id);
+              if (file === 'theme.css') {
+                let manifest: skins.SkinManifest | null = null;
+                try { manifest = skins.validateManifest(JSON.parse(fs.readFileSync(path.join(dir, 'skin.json'), 'utf8'))).manifest; } catch { /* 按 404 处理 */ }
+                if (!manifest) return json(res, 404, { error: '皮肤不存在' });
+                const body = skins.themeCss(manifest);
+                res.writeHead(200, { 'Content-Type': MIME['.css'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
+                return res.end(body);
+              }
+              const type = file === 'style.css' ? MIME['.css'] : MIME['.png'];
+              if (sendSkinFile(res, path.join(dir, file), type)) return;
+            }
+            return serveStatic(res, u.pathname);
+          }
           return json(res, 405, { error: '不支持的请求方法' });
       }
     } catch (err) {

@@ -1,0 +1,32 @@
+{
+  "format": "tingchao-skin",
+  "formatVersion": 1,
+  "id": "xuanzhi",
+  "name": "宣纸",
+  "author": "Walt",
+  "version": "1.0.0",
+  "tokens": {
+    "bg": "#f3ecdd",
+    "panel": "#fbf6ea",
+    "ink": "#26221d",
+    "ink-soft": "#6b6258",
+    "ink-faint": "#9a9084",
+    "line": "#e2d8c6",
+    "line-strong": "#cbbfa8",
+    "accent": "#b5432f",
+    "accent-deep": "#963626",
+    "accent-soft": "#f4e1d9",
+    "on-accent": "#fbf6ea",
+    "accent-gradient": "linear-gradient(135deg, #c0503a, #b5432f 60%, #963626)",
+    "teal": "#4f7a5a",
+    "red": "#b5432f",
+    "red-soft": "#e6c4bc",
+    "orange": "#b06a2a",
+    "orange-soft": "#f6e6d6",
+    "gold": "#9a7b22",
+    "gold-soft": "#f3ead6",
+    "radius": "8px",
+    "shadow-sm": "0 1px 2px rgba(60,45,30,.05)",
+    "shadow-md": "0 6px 20px rgba(60,45,30,.08)"
+  }
+}

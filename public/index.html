@@ -254,6 +254,15 @@
         <input id="importFile" type="file" accept="application/json" hidden>
       </div>
     </div>
+    <div class="settings-block">
+      <label>皮肤</label>
+      <p class="hint">换一套配色，布局和功能不变。皮肤包是 zip 文件，只包含外观配置；请只导入信任来源的皮肤。</p>
+      <div id="skinList" class="skin-list" role="list"></div>
+      <div class="data-actions">
+        <button id="skinImportBtn" class="btn ghost">导入皮肤</button>
+        <input id="skinImportFile" type="file" accept=".zip,application/zip" hidden>
+      </div>
+    </div>
     <div class="modal-actions">
       <button id="closeModalBtn" class="btn primary">关闭</button>
     </div>

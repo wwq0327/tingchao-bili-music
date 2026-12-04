@@ -486,6 +486,16 @@ body:not(.electron) .win-controls { display: none; }
 .hint { font-size: 11px; color: var(--ink-soft); margin: 0 0 9px; line-height: 1.6; }
 .settings-block { margin-bottom: 18px; }
 .data-actions { display: flex; gap: 8px; }
+/* 皮肤列表：每款一张小卡，预览图在上，名称与操作在下 */
+.skin-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.skin-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); }
+.skin-item.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
+.skin-preview { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--cover-gradient); display: block; }
+.skin-meta { display: flex; flex-direction: column; gap: 2px; min-height: 36px; }
+.skin-name { font-size: 13px; font-weight: 500; color: var(--ink); }
+.skin-sub { font-size: 11px; color: var(--ink-faint); }
+.skin-act { display: flex; gap: 6px; }
+.skin-act .btn { padding: 4px 10px; font-size: 12px; flex: 1; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .modal-actions .danger { margin-right: auto; }
 /* 定时关闭：几个固定时长，选中的高亮 */

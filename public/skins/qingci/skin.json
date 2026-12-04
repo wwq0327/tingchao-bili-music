@@ -1,0 +1,27 @@
+{
+  "format": "tingchao-skin",
+  "formatVersion": 1,
+  "id": "qingci",
+  "name": "青瓷",
+  "author": "Walt",
+  "version": "1.0.0",
+  "tokens": {
+    "bg": "#e8efec",
+    "panel": "#f8fbf9",
+    "ink": "#1f2d2a",
+    "ink-soft": "#5b6f6a",
+    "ink-faint": "#8fa19b",
+    "line": "#d3e0db",
+    "line-strong": "#b5c9c2",
+    "accent": "#1f8a7a",
+    "accent-deep": "#176e62",
+    "accent-soft": "#d9ece7",
+    "on-accent": "#ffffff",
+    "accent-gradient": "linear-gradient(135deg, #2aa08e, #1f8a7a 60%, #176e62)",
+    "teal": "#1f8a7a",
+    "red": "#c0453b",
+    "orange": "#bf6a1c",
+    "gold": "#b8860b",
+    "radius": "12px"
+  }
+}

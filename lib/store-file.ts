@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const SAVE_DEBOUNCE_MS = 300;
@@ -49,6 +49,7 @@ const defaultSettings = (): StoreSettings => ({
   loginUser: null,
   feedOrder: 'foryou',
   shuffle: false,
+  skin: 'default',
 });
 
 const defaultLibrary = (): StoreDb => ({
@@ -171,6 +172,7 @@ export function createStorage(options: StorageOptions): Storage {
     if (!Array.isArray(merged.disliked)) merged.disliked = [];
     if (typeof merged.settings.feedOrder !== 'string') merged.settings.feedOrder = 'foryou';
     if (typeof merged.settings.shuffle !== 'boolean') merged.settings.shuffle = false;
+    if (typeof merged.settings.skin !== 'string' || !merged.settings.skin) merged.settings.skin = 'default';
     // 已废弃字段：lastAlbum 只写不读，stats.totalPlayed 累加却不展示。
     // 必须显式删——上面的展开会把旧数据里的残留原样带回来。
     delete merged.stats;

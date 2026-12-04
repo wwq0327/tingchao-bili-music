@@ -1,0 +1,4 @@
+/* 深色皮肤：让滚动条、下拉框等系统控件也用深色外观 */
+:root[data-skin="yehang"] {
+  color-scheme: dark;
+}

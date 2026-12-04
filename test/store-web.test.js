@@ -38,10 +38,11 @@ const V2 = {
   settings: { quality: 'auto', volume: 0.8, loop: 'list', cookie: '', loginUser: null },
 };
 
-test('空库初始化为 schema v4', () => {
+test('空库初始化为 schema v5', () => {
   const { Store } = loadStore(null);
-  assert.equal(Store.db.version, 4);
+  assert.equal(Store.db.version, 5);
   assert.equal(Store.getSetting('shuffle'), false);
+  assert.equal(Store.getSetting('skin'), 'default');
   assert.deepEqual(plain(Store.db.playStats), {});
   assert.deepEqual(plain(Store.db.disliked), []);
   assert.equal(Store.getSetting('feedOrder'), 'foryou');
@@ -50,7 +51,7 @@ test('空库初始化为 schema v4', () => {
 
 test('v2 → v3：从 history 反推播放统计，但不计入有效行为', () => {
   const { Store } = loadStore(V2);
-  assert.equal(Store.db.version, 4);
+  assert.equal(Store.db.version, 5);
   const s = Store.getPlayStat('BV1BDk2YCEHF');
   assert.ok(s, '反推出条目');
   assert.equal(s.playCount, 1);
@@ -58,10 +59,10 @@ test('v2 → v3：从 history 反推播放统计，但不计入有效行为', ()
   assert.equal(s.mid, '', '老数据没有 mid');
 });
 
-test('v1（无 version）也能迁移到 v4', () => {
+test('v1（无 version）也能迁移到 v5', () => {
   const { version, ...v1 } = V2;
   const { Store } = loadStore(v1);
-  assert.equal(Store.db.version, 4);
+  assert.equal(Store.db.version, 5);
   assert.ok(Array.isArray(Store.db.savedPlaylists));
   assert.equal(Store.getPlayStat('BV1BDk2YCEHF').playCount, 1);
 });
@@ -191,7 +192,7 @@ test('导入非 JSON 或缺专辑数据时报错而不是静默清空', () => {
   const { Store } = loadStore(null);
   assert.throws(() => Store.importData('not json'), /./);
   assert.throws(() => Store.importData(JSON.stringify({ version: 3 })), /文件格式不正确/);
-  assert.equal(Store.db.version, 4, '报错后本地数据不变');
+  assert.equal(Store.db.version, 5, '报错后本地数据不变');
 });
 
 test('历史保持 500 条上限且按最近播放排序', () => {
@@ -217,7 +218,7 @@ test('addHistory 按 bvid 去重，只留最近一次', () => {
 test('v3 → v4：补随机播放设置，非布尔值一律当作关闭', () => {
   const v3 = { ...V2, version: 3, playStats: {}, disliked: [] };
   const a = loadStore(v3).Store;
-  assert.equal(a.db.version, 4);
+  assert.equal(a.db.version, 5);
   assert.equal(a.getSetting('shuffle'), false);
 
   const bad = { ...v3, version: 4, settings: { ...V2.settings, shuffle: 'yes' } };
@@ -225,4 +226,14 @@ test('v3 → v4：补随机播放设置，非布尔值一律当作关闭', () =>
 
   const on = { ...v3, version: 4, settings: { ...V2.settings, shuffle: true } };
   assert.equal(loadStore(on).Store.getSetting('shuffle'), true, '已有的开启状态保留');
+});
+
+test('v4 → v5：补当前皮肤，非法值回落到 default，已有选择保留', () => {
+  const v4 = { ...V2, version: 4, playStats: {}, disliked: [], settings: { ...V2.settings, shuffle: false } };
+  assert.equal(loadStore(v4).Store.getSetting('skin'), 'default', '没有 skin 字段时为默认');
+  const bad = { ...v4, settings: { ...v4.settings, skin: 7 } };
+  assert.equal(loadStore(bad).Store.getSetting('skin'), 'default', '非字符串回落到默认');
+  const on = { ...v4, settings: { ...v4.settings, skin: 'xuanzhi' } };
+  assert.equal(loadStore(on).Store.getSetting('skin'), 'xuanzhi', '已有的选择保留；皮肤是否存在由页面加载时判断');
+  assert.equal(loadStore(on).Store.db.version, 5);
 });
