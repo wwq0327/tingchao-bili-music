@@ -6,6 +6,8 @@
 
 > 非官方个人项目，与哔哩哔哩无关。仅用于个人本地点播，不下载或分发音轨，不绕过大会员与付费内容。
 
+官网：<https://wwq0327.github.io/tingchao-bili-music/>
+
 ## 快速开始
 
 环境要求：Node.js 18+、npm、Linux/macOS/Windows 桌面环境。三平台用同一套命令，无需改代码。Linux 托盘需要桌面环境提供 StatusNotifierItem / AppIndicator 支持（GNOME 需 `ubuntu-appindicators` 一类扩展）。
@@ -150,7 +152,7 @@ bash scripts/install-desktop.sh
 | `dist/` | `tsc` 产物，被 git 忽略；由 `npm start` 自动生成 |
 | `verify.ts` | 音轨可用性自检 |
 | `docs/` | 架构文档、各期开发方案、审计报告、变更记录、界面预览 |
-| `website/` | 官网落地页（单文件 HTML，不参与打包；截图走外部托管，`assets/` 为本地原图备份） |
+| `website/` | 官网落地页（单文件 HTML，不参与打包；截图与图标在 `website/assets/` 本地引用；推送 `main` 后由 `.github/workflows/pages.yml` 发布到 GitHub Pages） |
 
 完整架构、路由表、IPC 通道、存储与排障说明见 **[`docs/开发文档-架构与运行.md`](docs/开发文档-架构与运行.md)**（当前事实源）。`docs/` 里 V5/V6 方案文档记录的是历史决策，其中「自绘卡片控制台 / 弹窗定位」部分已在 V7 删除，不要照着实现。
 
