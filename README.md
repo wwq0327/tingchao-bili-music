@@ -6,7 +6,7 @@
 
 > 非官方个人项目，与哔哩哔哩无关。仅用于个人本地点播，不下载或分发音轨，不绕过大会员与付费内容。
 
-官网：<https://wwq0327.github.io/tingchao-bili-music/>
+官网：<https://wanqing.wang/tingchao-bili-music/>
 
 ## 快速开始
 
